@@ -130,7 +130,7 @@ body:not(.tool-select) .textLayer, body:not(.tool-select) .textLayer :is(span, b
 body.tool-hand #viewer, body.panning #viewer { cursor: grab; }
 body.panning #viewer { cursor: grabbing; }
 body.tool-select .page { cursor: default; }
-body.tool-text .page { cursor: text; }
+body.tool-text .page, body.tool-edittext .page { cursor: text; }
 body.tool-draw .page { cursor: crosshair; }
 .editor { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(255,255,255,.35);
           outline: none; resize: none; overflow: hidden; padding: 0; margin: 0; white-space: pre; line-height: 1.2;
@@ -495,6 +495,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>V</td><td>Select: click an item, drag to move, drag a corner to resize. Del deletes, arrows nudge, double-click text to edit</td></tr>
     <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
     <tr><td>T</td><td>Text: click and type. Esc or click elsewhere to finish</td></tr>
+    <tr><td>D</td><td>Edit text: click a line of the PDF's own text to change it. It keeps the same size and colour, and the same font when possible. Delete the edit to bring the original back</td></tr>
     <tr><td>G</td><td>Highlight (see-through box)</td></tr>
     <tr><td>Shapes ▾</td><td>All shapes are in the Shapes menu, or use these keys:</td></tr>
     <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle)</td></tr>

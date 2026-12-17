@@ -42,6 +42,7 @@ resources = {
     "pdf.mjs": (PDFJS / "build" / "pdf.min.mjs").read_bytes(),
     "pdf.worker.js": classic_worker((PDFJS / "build" / "pdf.worker.min.mjs").read_text()),
     "pdf-lib.js": (PDFLIB / "dist" / "pdf-lib.min.js").read_bytes(),
+    "fontkit.js": (LIBS / "fontkit" / "package" / "dist" / "fontkit.umd.min.js").read_bytes(),
 }
 for f in sorted((PDFJS / "standard_fonts").iterdir()):
     if f.suffix.lower() in (".pfb", ".ttf"):
@@ -63,6 +64,8 @@ for lic in [PDFJS / "LICENSE", PDFLIB / "LICENSE.md", PDFJS / "standard_fonts" /
 
 res_html = "\n".join(f'<script type="application/x-quickpdf" data-res="{k}">{pack(v)}</script>'
                      for k, v in resources.items())
+licences.append("===== fontkit/package (@pdf-lib/fontkit 1.1.1) =====\nMIT License. A fork by the pdf-lib project of fontkit by Devon Govett, "
+                "both published under the MIT License (see package.json in the npm package).")
 lic_text = "\n\n".join(licences).replace("</", "<\\/")
 res_html += f'\n<script type="text/plain" id="third-party-licences">\nQuickPDF bundles the following open-source components.\n\n{lic_text}\n</script>'
 
