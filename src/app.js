@@ -1404,18 +1404,59 @@ function download(bytes, name) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+// Print from inside the app: draw every page (with your additions) as a sharp picture into a hidden
+// frame, then open the normal print dialog. Works the same in a browser tab and in the installed app.
 async function printDoc() {
   if (!S.pdf) return;
   if (S.editor) commitEditor();
-  const win = window.open('', '_blank');
   busy(true, 'Preparing for print…');
+  let pdf = null;
+  const urls = [];
   try {
-    const bytes = await buildPdf();
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    if (win) { win.location.href = url; status('A print-ready copy opened in a new tab. Press Ctrl+P there.', 8000); }
-    else download(bytes, (S.fileName || 'document.pdf').replace(/\.pdf$/i, '') + ' (print).pdf');
-  } catch (e) { if (win) win.close(); alert('Could not prepare the print copy:\n' + e.message); }
-  finally { busy(false); }
+    pdf = await S.pdfjs.getDocument(docParams(await buildPdf())).promise;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      busy(true, `Preparing page ${i} of ${pdf.numPages} for print…`);
+      const page = await pdf.getPage(i);
+      const vp = page.getViewport({ scale: 3 });          // about 216 dpi
+      const c = document.createElement('canvas');
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp, intent: 'print',
+                          annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92));
+      urls.push(URL.createObjectURL(blob));
+      c.width = c.height = 0;
+      page.cleanup();
+    }
+  } catch (e) {
+    urls.forEach((u) => URL.revokeObjectURL(u));
+    busy(false);
+    alert('Could not prepare the print copy:\n' + e.message);
+    return;
+  } finally { if (pdf) closeDoc(pdf); }
+
+  const frame = document.createElement('iframe');
+  Object.assign(frame.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0', visibility: 'hidden' });
+  document.body.appendChild(frame);
+  const d = frame.contentDocument;
+  d.open();
+  d.write(`<!DOCTYPE html><html><head><title>${esc(S.fileName || 'QuickPDF')}</title><style>
+    @page { margin: 0; }
+    html, body { margin: 0; padding: 0; }
+    .p { height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; break-after: page; }
+    .p:last-child { break-after: auto; }
+    img { max-width: 100%; max-height: 100vh; }
+  </style></head><body>${urls.map((u) => `<div class="p"><img src="${u}"></div>`).join('')}</body></html>`);
+  d.close();
+  const cleanup = () => { frame.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); };
+  try {
+    await Promise.all([...d.images].map((im) => im.decode()));
+    busy(false);
+    frame.contentWindow.focus();
+    frame.contentWindow.print();                // returns when the print dialog closes
+  } catch (e) {
+    busy(false);
+    alert('Could not open the print dialog:\n' + e.message);
+  } finally { setTimeout(cleanup, 1000); }
 }
 
 /* ============================== opening UI ============================== */
