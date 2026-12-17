@@ -1760,15 +1760,123 @@ async function rasterPage(i) {        // page + its annotations as one flat imag
 async function save() {
   if (!S.pdf) return;
   if (!S.fileHandle) return saveAs();
+  if (S.editor) commitEditor();
+  // Permissions first (Edge only allows asking right after a key press or click), then build the file.
+  let target = null;
+  try { target = await folderHandleFor(S.fileHandle); } catch (e) { console.warn(e); }
+  if (!target && (await S.fileHandle.queryPermission?.({ mode: 'readwrite' })) !== 'granted') {
+    if (!S.folderTipShown && window.showDirectoryPicker && !(await loadFolders()).length) {
+      S.folderTipShown = true;
+      const choice = await openFoldersDialog(true);
+      if (choice === 'cancel') return;
+      try { target = await folderHandleFor(S.fileHandle); } catch (e) { console.warn(e); }
+      if (choice === 'added' && !target) status(`"${S.fileHandle.name}" is not inside the folder you chose, so Edge asks for this file.`, 8000);
+    }
+    if (!target && (await S.fileHandle.requestPermission?.({ mode: 'readwrite' })) !== 'granted') {
+      status('Not saved: Edge was not allowed to change the file.', 6000);
+      return;
+    }
+  }
+  const handle = target || S.fileHandle;
   await writeOut(async () => {
     const bytes = await buildPdf();
-    if ((await S.fileHandle.queryPermission?.({ mode: 'readwrite' })) !== 'granted' &&
-        (await S.fileHandle.requestPermission?.({ mode: 'readwrite' })) !== 'granted') throw new Error('Permission to save was not given.');
-    const w = await S.fileHandle.createWritable();
+    const w = await handle.createWritable();
     await w.write(bytes); await w.close();
     return S.fileHandle.name;
   });
 }
+
+/* ---------- Quick saving: folders the user allowed once, so files in them save without asking ---------- */
+const IDB_NAME = 'quickpdf', IDB_STORE = 'folders';
+function idb() {
+  return new Promise((ok, fail) => {
+    const r = indexedDB.open(IDB_NAME, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(IDB_STORE);
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+}
+async function idbDo(mode, fn) {
+  const db = await idb();
+  try {
+    return await new Promise((ok, fail) => {
+      const tx = db.transaction(IDB_STORE, mode), req = fn(tx.objectStore(IDB_STORE));
+      tx.oncomplete = () => ok(req?.result); tx.onerror = () => fail(tx.error);
+    });
+  } finally { db.close(); }
+}
+let foldersCache = null;
+async function loadFolders() {
+  if (foldersCache) return foldersCache;
+  try { foldersCache = (await idbDo('readonly', (s) => s.getAll())) || []; } catch (e) { foldersCache = []; }
+  return foldersCache;
+}
+async function saveFolders(list) {
+  foldersCache = list;
+  await idbDo('readwrite', (s) => { s.clear(); list.forEach((h, i) => s.put(h, i)); });
+}
+async function addFolder(h) {
+  const list = await loadFolders();
+  for (const f of list) if (await f.isSameEntry(h)) return;
+  await saveFolders([...list, h]);
+}
+// A writable handle for `file` through one of the allowed folders, or null when no folder holds it.
+async function folderHandleFor(file) {
+  for (const dir of await loadFolders()) {
+    let path = null;
+    try { path = await dir.resolve(file); } catch (e) { path = null; }
+    if (!path || !path.length) continue;
+    let perm = await dir.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') perm = await dir.requestPermission({ mode: 'readwrite' });   // at most once per session
+    if (perm !== 'granted') continue;
+    let d = dir;
+    for (const part of path.slice(0, -1)) d = await d.getDirectoryHandle(part);
+    return d.getFileHandle(path[path.length - 1]);
+  }
+  return null;
+}
+async function renderFolderList() {
+  const list = await loadFolders(), ul = $('#folder-list');
+  ul.innerHTML = list.length ? '' : '<li class="empty">No folders yet.</li>';
+  list.forEach((h, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span>📁 ${esc(h.name)}</span><button data-i="${i}">Remove</button>`;
+    ul.appendChild(li);
+  });
+}
+$('#folder-list').onclick = async (e) => {
+  const b = e.target.closest('button[data-i]');
+  if (!b) return;
+  const list = [...(await loadFolders())];
+  list.splice(+b.dataset.i, 1);
+  await saveFolders(list); renderFolderList();
+};
+let foldersResolve = null;
+function openFoldersDialog(fromSave = false) {
+  renderFolderList();
+  $('#dlg-folders').classList.toggle('from-save', fromSave);
+  $('#dlg-folders').showModal();
+  return new Promise((ok) => { foldersResolve = ok; });
+}
+function closeFolders(choice) {
+  const r = foldersResolve; foldersResolve = null;
+  $('#dlg-folders').close();
+  if (r) r(choice);
+}
+$('#folders-add').onclick = async () => {
+  if (!window.showDirectoryPicker) { alert('This browser cannot do quick saving. Please use Microsoft Edge or Google Chrome.'); return; }
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'quickpdf-folder', mode: 'readwrite' }); }
+  catch (e) { if (e.name !== 'AbortError') alert('That folder could not be used:\n' + e.message); return; }
+  await addFolder(h);
+  await renderFolderList();
+  toast('✓ Quick saving is on', `for "${h.name}"`);
+  if ($('#dlg-folders').classList.contains('from-save')) closeFolders('added');
+};
+$('#folders-once').onclick = () => closeFolders('once');
+$('#folders-close').onclick = () => closeFolders($('#dlg-folders').classList.contains('from-save') ? 'cancel' : 'close');
+$('#dlg-folders').addEventListener('cancel', () => setTimeout(() => closeFolders('cancel'), 0));
+$('#b-folders').onclick = () => { $('#help').close(); openFoldersDialog(false); };
 async function saveAs(redacted = false) {
   if (!S.pdf) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
@@ -2078,4 +2186,4 @@ async function setupInstalledApp() {
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite };
+window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, addFolder, loadFolders, save };

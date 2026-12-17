@@ -165,6 +165,15 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
          box-shadow: 0 6px 24px #0007; transition: opacity .18s, transform .18s; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 #toast .sub { font-weight: normal; opacity: .85; margin-left: 6px; }
+#dlg-folders { max-width: 520px; }
+#dlg-folders p { margin: 0 0 8px; color: #333; line-height: 1.45; }
+#dlg-folders .hint { color: #666; font-size: 12.5px; }
+#folder-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #e1e5eb; border-radius: 8px; max-height: 200px; overflow: auto; }
+#folder-list li { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid #eef0f4; }
+#folder-list li:last-child { border-bottom: 0; }
+#folder-list li.empty { color: #888; }
+#folder-list button { padding: 3px 10px; }
+#dlg-folders:not(.from-save) #folders-once { display: none; }
 #help .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
 #help .about .build { color: #999; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
@@ -280,6 +289,17 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <span class="grow"></span><button class="primary" id="sigs-close">Close</button></div>
 </dialog>
 
+<dialog id="dlg-folders">
+  <h2>Quick saving</h2>
+  <p class="fs-intro">Edge asks <b>"Save changes to … ?"</b> before QuickPDF may change a file. To skip that, add the folder where you keep
+    your PDFs. Files in it, and in all its subfolders, then save straight away.</p>
+  <p class="hint">Edge asks once to allow the folder, and may ask again once each time you start QuickPDF. If it offers
+    <b>"Allow on every visit"</b>, choose that and it stops asking.</p>
+  <ul id="folder-list"></ul>
+  <div class="row"><button class="primary" id="folders-add">Add folder…</button><span class="grow"></span>
+    <button id="folders-once">Just save this time</button><button id="folders-close">Close</button></div>
+</dialog>
+
 <dialog id="help">
   <h2>Shortcuts</h2>
   <table>
@@ -305,7 +325,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as. Ctrl+O = Open. Ctrl+P = Print</td></tr>
   </table>
   <div class="row about"><span><b>QuickPDF</b> · Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
-    <span class="grow"></span><button class="primary" id="help-close">Close</button></div>
+    <span class="grow"></span><button id="b-folders">Quick saving folders…</button><button class="primary" id="help-close">Close</button></div>
 </dialog>
 
 <div id="shapes-menu" role="menu"></div>
