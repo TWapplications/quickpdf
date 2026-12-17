@@ -2294,8 +2294,8 @@ async function openFiles(entries) {          // a new list replaces the old one
 }
 async function addLaunchedFiles(handles) {    // files opened from Explorer
   const entries = handles.map((h) => ({ handle: h, name: h.name }));
-  if (!S.dirty || !S.pdf) return openFiles(entries);
-  // unsaved work: keep it open and add the new files to the list (skipping ones already there)
+  if (!S.pdf) return openFiles(entries);
+  // a file is already open: add the new files to this window's list (skipping ones already there)
   const fresh = [];
   for (const e of entries) {
     let dup = false;
@@ -2303,8 +2303,11 @@ async function addLaunchedFiles(handles) {    // files opened from Explorer
     if (!dup) fresh.push({ ...e, saved: false });
   }
   if (!S.list.length && S.pdf) S.list = [{ handle: S.fileHandle, name: S.fileName, saved: false }], S.listIdx = 0;
+  const firstNew = S.list.length;
   S.list.push(...fresh);
   updateFileSwitcher();
+  if (!fresh.length) return;
+  if (!S.dirty) { await openEntry(firstNew); return; }       // nothing unsaved: go straight to the new file
   toast(`Added ${fresh.length} file${fresh.length === 1 ? '' : 's'}`, 'switch files at the bottom right (Ctrl+PgDn)', 3500);
 }
 function nextFile(dir = 1) {
