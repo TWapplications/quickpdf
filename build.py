@@ -1,0 +1,89 @@
+"""Builds QuickPDF: the app plus pdf.js, pdf-lib, fonts, character maps and decoders, all embedded
+(gzip + base64) so the page never fetches anything else.
+
+  dist/QuickPDF.html   single file you can double-click
+  site/                the installable app for the web address (index.html, manifest, offline worker, icons)
+
+Run ./get_libs.sh once first. The version is VERSION, or the QUICKPDF_VERSION environment variable."""
+import base64
+import gzip
+import io
+import os
+import shutil
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).parent
+LIBS = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "libs"
+VERSION = os.environ.get("QUICKPDF_VERSION") or (HERE / "VERSION").read_text().strip()
+PDFJS = LIBS / "pdfjs" / "package"
+PDFLIB = LIBS / "pdflib" / "package"
+
+
+def pack(data: bytes) -> str:
+    return base64.b64encode(gzip.compress(data, 9, mtime=0)).decode()
+
+
+def classic_worker(src: str) -> bytes:
+    """Chromium won't start module workers on file:// pages, so turn pdf.js's worker into a classic script.
+    Its only module syntax is the final export line and import.meta.url (used just to compute a base URL)."""
+    tail = "export{WorkerMessageHandler};"
+    assert src.rstrip().endswith(tail), "pdf.js worker layout changed"
+    src = src.rstrip()[: -len(tail)]
+    assert src.count("import.meta.url") == 2
+    src = src.replace("import.meta.url", "self.location.href")
+    assert "import.meta" not in src and "export{" not in src
+    return src.encode()
+
+
+resources = {
+    "pdf.mjs": (PDFJS / "build" / "pdf.min.mjs").read_bytes(),
+    "pdf.worker.js": classic_worker((PDFJS / "build" / "pdf.worker.min.mjs").read_text()),
+    "pdf-lib.js": (PDFLIB / "dist" / "pdf-lib.min.js").read_bytes(),
+}
+for f in sorted((PDFJS / "standard_fonts").iterdir()):
+    if f.suffix.lower() in (".pfb", ".ttf"):
+        resources["fonts/" + f.name] = f.read_bytes()
+for name in ("openjpeg.wasm", "jbig2.wasm", "qcms_bg.wasm"):
+    resources["wasm/" + name] = (PDFJS / "wasm" / name).read_bytes()
+for f in sorted((PDFJS / "cmaps").iterdir()):
+    if f.suffix == ".bcmap":
+        resources["cmaps/" + f.name] = f.read_bytes()
+
+licences = []
+for lic in [PDFJS / "LICENSE", PDFLIB / "LICENSE.md", PDFJS / "standard_fonts" / "LICENSE_FOXIT",
+            PDFJS / "standard_fonts" / "LICENSE_LIBERATION"] + sorted((PDFJS / "wasm").glob("LICENSE_*")):
+    licences.append(f"===== {lic.relative_to(LIBS)} =====\n{lic.read_text(errors='replace')}")
+
+res_html = "\n".join(f'<script type="application/x-quickpdf" data-res="{k}">{pack(v)}</script>'
+                     for k, v in resources.items())
+lic_text = "\n\n".join(licences).replace("</", "<\\/")
+res_html += f'\n<script type="text/plain" id="third-party-licences">\nQuickPDF bundles the following open-source components.\n\n{lic_text}\n</script>'
+
+icon_b64 = base64.b64encode((HERE / "src" / "icon.png").read_bytes()).decode()
+app_js = (HERE / "src" / "app.js").read_text()
+assert "</script" not in app_js
+template = (HERE / "src" / "template.html").read_text()
+template = (template.replace("{{RESOURCES}}", res_html).replace("{{APP_JS}}", app_js)
+            .replace("{{ICON_B64}}", icon_b64).replace("{{VERSION}}", VERSION))
+
+# 1) single file
+out = HERE / "dist" / "QuickPDF.html"
+out.parent.mkdir(exist_ok=True)
+out.write_text(template.replace("{{PWA_HEAD}}", ""), encoding="utf-8")
+print(f"wrote {out} ({out.stat().st_size / 1e6:.1f} MB, {len(resources)} embedded resources)")
+
+# 2) installable app
+site = HERE / "site"
+shutil.rmtree(site, ignore_errors=True)
+site.mkdir()
+pwa_head = ('<link rel="manifest" href="manifest.webmanifest">\n'
+            '<meta name="theme-color" content="#23272e">\n'
+            '<link rel="apple-touch-icon" href="icon-192.png">')
+(site / "index.html").write_text(template.replace("{{PWA_HEAD}}", pwa_head), encoding="utf-8")
+(site / "sw.js").write_text((HERE / "src" / "web" / "sw.js").read_text().replace("{{VERSION}}", VERSION), encoding="utf-8")
+shutil.copy(HERE / "src" / "web" / "manifest.webmanifest", site)
+for name in ("icon-192.png", "icon-512.png", "icon-maskable-512.png"):
+    shutil.copy(HERE / "src" / name, site)
+(site / ".nojekyll").write_text("")
+print(f"wrote {site}/ (version {VERSION})")

@@ -1,1 +1,36 @@
-# quickpdf
+# QuickPDF
+
+A fast, simple PDF viewer and markup tool that runs in Edge or Chrome. It can also be installed as an app.
+
+Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures (Space places your ★ favourite), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
+
+Your PDFs never leave your computer. The page opens and saves files locally and sends nothing anywhere. Signatures are kept in the browser's storage on your PC.
+
+## Install as an app (Edge)
+
+1. Open the QuickPDF web address in Edge.
+2. Click the "App available" icon in the address bar (or **⋯ → Apps → Install QuickPDF**).
+3. QuickPDF now has its own window, Start menu entry and taskbar icon, and it works offline.
+4. To open PDFs with it, right-click a PDF → **Open with → QuickPDF**. To make it the default, go to **Settings → Apps → Default apps**, search for `.pdf`, and pick QuickPDF. The first time, Edge asks you to allow QuickPDF to open PDF files.
+
+When a new version is published, the app shows **"A new version of QuickPDF is ready. Restart now"**. The version number is in the **?** window.
+
+## Making changes
+
+- `src/app.js`: the app's code. `src/template.html`: the layout and styles.
+- Push to `main`, and GitHub Actions builds the app and publishes it to GitHub Pages within a couple of minutes.
+- `VERSION` holds the major.minor number; the build number is added automatically.
+- To undo a bad change, revert its commit and push.
+
+Building locally:
+
+```bash
+./get_libs.sh
+python3 build.py
+```
+
+This creates `dist/QuickPDF.html` (a single file you can double-click) and `site/` (the installable version).
+
+## Third-party code
+
+pdf.js (Apache-2.0) and pdf-lib (MIT) are bundled. Their licences are embedded in the built page.

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuickPDF</title>
+<link rel="icon" href="data:image/png;base64,{{ICON_B64}}">
+<meta name="app-version" content="{{VERSION}}">
+{{PWA_HEAD}}
+<style>
+:root {
+  --bar: #23272e; --bar2: #2d323a; --bar-fg: #e8eaed; --bar-dim: #a9b0bb;
+  --accent: #4f8cff; --bg: #525659; --line: #3c424c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font: 13px/1.3 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+body { display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
+button, select, input { font: inherit; }
+
+/* ---------- toolbars ---------- */
+.bar { display: flex; align-items: center; gap: 2px; padding: 5px 8px; background: var(--bar); color: var(--bar-fg);
+       flex-wrap: wrap; user-select: none; }
+.bar2 { background: var(--bar2); border-top: 1px solid var(--line); border-bottom: 1px solid #1b1e23; }
+.bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
+.bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
+.btn { background: transparent; color: var(--bar-fg); border: 1px solid transparent; border-radius: 6px;
+       padding: 5px 7px; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: #3a404a; }
+.btn:active { background: #454c58; }
+.btn.on { background: var(--accent); color: #fff; }
+.btn .k { font-size: 10px; color: var(--bar-dim); margin-left: 4px; }
+.btn.on .k { color: #dfe8ff; }
+.btn:disabled { opacity: .4; cursor: default; background: transparent; }
+.swatch { width: 20px; height: 20px; border-radius: 4px; border: 1px solid #0006; cursor: pointer; padding: 0; }
+.swatch:hover { outline: 2px solid #fff8; }
+#cur-color { width: 28px; height: 22px; border: 1px solid #0008; border-radius: 4px; padding: 0; background: none; cursor: pointer; }
+.num { width: 50px; background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
+select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 190px; }
+#zoom-label { min-width: 48px; text-align: center; display: inline-block; }
+#page-label { color: var(--bar-dim); margin-left: 6px; }
+.grow { flex: 1; }
+#file-name { color: var(--bar-dim); max-width: 220px; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- viewer ---------- */
+#viewer { flex: 1; overflow: auto; position: relative; outline: none; }
+#pages { display: flex; flex-direction: column; align-items: center; padding: 16px 24px 40px; width: max-content; min-width: 100%; }
+.page { position: relative; background: #fff; margin-bottom: 14px; box-shadow: 0 1px 4px #0007; flex: none; overflow: hidden; }
+.page canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.page canvas.detail { width: auto; height: auto; }
+.page svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.page svg.hl { mix-blend-mode: multiply; pointer-events: none; }
+.page svg.ann { pointer-events: none; }
+.page .num-badge { position: absolute; right: 6px; bottom: 4px; font-size: 11px; color: #9aa; pointer-events: none; }
+body.tool-hand #viewer, body.panning #viewer { cursor: grab; }
+body.panning #viewer { cursor: grabbing; }
+body.tool-select .page { cursor: default; }
+body.tool-text .page { cursor: text; }
+body.tool-draw .page { cursor: crosshair; }
+.editor { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(255,255,255,.35);
+          outline: none; resize: none; overflow: hidden; padding: 0; margin: 0; white-space: pre; line-height: 1.2;
+          font-family: Helvetica, Arial, sans-serif; min-width: 30px; }
+
+/* ---------- empty state ---------- */
+#empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+#empty .card { background: #fff; border-radius: 14px; padding: 34px 44px; text-align: center; box-shadow: 0 8px 30px #0005; max-width: 520px; }
+#empty h1 { margin: 0 0 6px; font-size: 24px; color: #1f3b63; }
+#empty p { color: #555; margin: 6px 0 18px; }
+#empty .big { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 11px 26px; font-size: 15px; cursor: pointer; }
+#empty .hint { font-size: 12px; color: #888; margin-top: 16px; }
+body.dragover #viewer::after { content: "Drop the PDF to open it"; position: absolute; inset: 10px; border: 3px dashed #fff;
+   border-radius: 14px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 22px; background: #0004; }
+
+/* ---------- status bar ---------- */
+#status { background: var(--bar); color: var(--bar-dim); padding: 4px 10px; font-size: 12px; min-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- dialogs ---------- */
+dialog { border: 0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 40px #0007; }
+dialog::backdrop { background: #0006; }
+dialog h2 { margin: 0 0 10px; font-size: 17px; }
+dialog .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+dialog .row .grow { flex: 1; }
+dialog button { background: #eef1f6; border: 1px solid #ccd3de; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+dialog button:hover { background: #e2e7ef; }
+dialog button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; border-radius: 6px; }
+#sig-pad { display: block; border: 1px solid #ccd3de; border-radius: 8px; background: #fff; touch-action: none; cursor: crosshair; }
+#sig-list { list-style: none; margin: 0; padding: 0; max-height: 330px; overflow: auto; border: 1px solid #ccd3de; border-radius: 8px; min-width: 440px; }
+#sig-list li { display: flex; align-items: center; gap: 12px; padding: 6px 10px; cursor: pointer; border-bottom: 1px solid #eef1f6; }
+#sig-list li.sel { background: #e7efff; }
+#sig-list li canvas { background: #fff; border: 1px solid #e3e7ee; border-radius: 4px; }
+#sig-list .star { color: #e0a800; width: 14px; }
+#sig-list .empty { color: #888; padding: 18px; cursor: default; }
+#help table { border-collapse: collapse; }
+#help td { padding: 3px 10px 3px 0; vertical-align: top; }
+#help td:first-child { font-weight: 600; white-space: nowrap; }
+#busy { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #0003; z-index: 50; color: #fff; font-size: 16px; }
+#busy.on { display: flex; }
+#update { position: fixed; right: 14px; bottom: 34px; z-index: 60; display: none; align-items: center; gap: 10px; background: #1f6feb; color: #fff; padding: 9px 12px; border-radius: 10px; box-shadow: 0 6px 24px #0006; font-size: 13px; }
+#update.on { display: flex; }
+#update button { border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+#update .go { background: #fff; color: #1f6feb; font-weight: 600; }
+#update .later { background: transparent; color: #dbe6ff; }
+#help .ver { color: #777; font-size: 12px; font-weight: normal; margin-left: 8px; }
+#busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
+@media (max-width: 1500px) { .btn .k { display: none; } #file-name { display: none; } }
+</style>
+</head>
+<body class="tool-select">
+
+<div class="bar" id="bar1">
+  <button class="btn" id="b-open" title="Open a PDF (Ctrl+O)">Open</button>
+  <button class="btn" id="b-save" title="Save (Ctrl+S)">Save</button>
+  <button class="btn" id="b-saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
+  <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
+  <div class="sep"></div>
+  <span id="tools"></span>
+  <div class="sep"></div>
+  <button class="btn" id="b-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
+  <button class="btn" id="b-redo" title="Redo (Ctrl+Y)">↷ Redo</button>
+  <span class="grow"></span>
+  <span id="file-name"></span>
+  <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
+</div>
+<div class="bar bar2" id="bar2">
+  <span class="label">Colour</span>
+  <span id="swatches"></span>
+  <input type="color" id="cur-color" title="Custom colour for the current tool">
+  <div class="sep"></div>
+  <span class="label">Line</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Line width">
+  <span class="label">Text</span><input class="num" id="i-size" type="number" min="5" max="96" value="12" title="Text size">
+  <div class="sep"></div>
+  <button class="btn" id="b-zout" title="Zoom out (Ctrl+-)">−</button>
+  <span id="zoom-label">100%</span>
+  <button class="btn" id="b-zin" title="Zoom in (Ctrl++)">+</button>
+  <button class="btn" id="b-fitw" title="Fit width (Ctrl+1)">Fit width</button>
+  <button class="btn" id="b-fitp" title="Fit page (Ctrl+2)">Fit page</button>
+  <div class="sep"></div>
+  <span class="label">Signature</span>
+  <select class="sig" id="sig-select" title="Signature to place (Space always uses your ★ favourite)"></select>
+  <button class="btn" id="b-sigs" title="Add, rename, delete signatures; choose favourite">Manage…</button>
+  <div class="sep"></div>
+  <button class="btn" id="b-redacted" title="Save a copy where content under Whiteout/Redact boxes is permanently removed">Redacted copy…</button>
+  <span id="page-label"></span>
+</div>
+
+<div id="viewer" tabindex="0">
+  <div id="pages"></div>
+  <div id="empty">
+    <div class="card">
+      <h1>QuickPDF</h1>
+      <p>Fast PDF viewer and annotator.<br>Everything stays on this computer. Nothing is uploaded.</p>
+      <button class="big" id="b-open2">Open a PDF</button>
+      <div class="hint">…or drag a PDF onto this window. &nbsp;Press <b>?</b> for shortcuts.</div>
+    </div>
+  </div>
+</div>
+<div id="status">Ready.</div>
+<input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+<div id="busy"><span id="busy-text">Working…</span></div>
+
+<dialog id="dlg-sig">
+  <h2>Draw a signature</h2>
+  <div class="row" style="margin-top:0"><label>Name</label><input type="text" id="sig-name" placeholder="e.g. Full signature, Initials"></div>
+  <p style="color:#666;margin:10px 0 6px">Sign with your mouse, trackpad or pen.</p>
+  <canvas id="sig-pad" width="560" height="200"></canvas>
+  <div class="row"><button id="sig-clear">Clear</button><span class="grow"></span>
+    <button id="sig-cancel">Cancel</button><button class="primary" id="sig-ok">Save</button></div>
+</dialog>
+
+<dialog id="dlg-sigs">
+  <h2>My signatures</h2>
+  <p style="color:#666;margin:0 0 8px">★ = favourite. Press <b>Space</b> in a document to place it.</p>
+  <ul id="sig-list"></ul>
+  <div class="row"><button id="sigs-new">New…</button><button id="sigs-rename">Rename…</button>
+    <button id="sigs-delete">Delete</button><button id="sigs-fav">★ Make favourite</button>
+    <span class="grow"></span><button class="primary" id="sigs-close">Close</button></div>
+</dialog>
+
+<dialog id="help">
+  <h2>Shortcuts <span class="ver">QuickPDF version {{VERSION}}</span></h2>
+  <table>
+    <tr><td>V</td><td>Select: click, drag to move, drag corner squares to resize, Del to delete, double-click text to edit, arrows to nudge</td></tr>
+    <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
+    <tr><td>T</td><td>Text: click and type. Esc or click elsewhere to finish</td></tr>
+    <tr><td>G</td><td>Highlight (see-through box)</td></tr>
+    <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle)</td></tr>
+    <tr><td>L / U / A</td><td>Line / underline / arrow (Shift = snap to 45°)</td></tr>
+    <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
+    <tr><td>S</td><td>Signature tool with the signature chosen in the toolbar</td></tr>
+    <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Redacted copy…" to really remove)</td></tr>
+    <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl+ +/− zoom, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page</td></tr>
+    <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
+    <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as. Ctrl+O = Open. Ctrl+P = Print</td></tr>
+  </table>
+  <div class="row"><span class="grow"></span><button class="primary" id="help-close">Close</button></div>
+</dialog>
+
+<div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
+
+{{RESOURCES}}
+<script>
+{{APP_JS}}
+</script>
+</body>
+</html>
