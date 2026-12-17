@@ -119,7 +119,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #update button { border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
 #update .go { background: #fff; color: #1f6feb; font-weight: 600; }
 #update .later { background: transparent; color: #dbe6ff; }
-#help .ver { color: #777; font-size: 12px; font-weight: normal; margin-left: 8px; }
+#help .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
+#help .about .build { color: #999; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
 @media (max-width: 1750px) { .btn .k { display: none; } #file-name { display: none; } }
 </style>
@@ -221,7 +222,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </dialog>
 
 <dialog id="help">
-  <h2>Shortcuts <span class="ver">QuickPDF version {{VERSION}}</span></h2>
+  <h2>Shortcuts</h2>
   <table>
     <tr><td>V</td><td>Select: click, drag to move, drag corner squares to resize, Del to delete, double-click text to edit, arrows to nudge</td></tr>
     <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
@@ -232,12 +233,13 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
     <tr><td>S</td><td>Signature tool with the signature chosen in the toolbar</td></tr>
     <tr><td></td><td>New signatures can be drawn, typed in a handwriting font, or uploaded from a picture (Signature → Manage… → New…)</td></tr>
-    <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Redacted copy…" to really remove)</td></tr>
+    <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Save redacted…" to really remove)</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl+ +/− zoom, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as. Ctrl+O = Open. Ctrl+P = Print</td></tr>
   </table>
-  <div class="row"><span class="grow"></span><button class="primary" id="help-close">Close</button></div>
+  <div class="row about"><span><b>QuickPDF</b> · Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
+    <span class="grow"></span><button class="primary" id="help-close">Close</button></div>
 </dialog>
 
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>

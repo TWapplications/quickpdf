@@ -15,7 +15,9 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 LIBS = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "libs"
-VERSION = os.environ.get("QUICKPDF_VERSION") or (HERE / "VERSION").read_text().strip()
+RELEASE = (HERE / "VERSION").read_text().strip()          # what people see, e.g. 1.0
+VERSION = os.environ.get("QUICKPDF_VERSION") or RELEASE     # full number, e.g. 1.0.7, used for updates
+BUILD = VERSION[len(RELEASE) + 1:] if VERSION.startswith(RELEASE + ".") else ""
 PDFJS = LIBS / "pdfjs" / "package"
 PDFLIB = LIBS / "pdflib" / "package"
 
@@ -69,7 +71,8 @@ app_js = (HERE / "src" / "app.js").read_text()
 assert "</script" not in app_js
 template = (HERE / "src" / "template.html").read_text()
 template = (template.replace("{{RESOURCES}}", res_html).replace("{{APP_JS}}", app_js)
-            .replace("{{ICON_B64}}", icon_b64).replace("{{VERSION}}", VERSION))
+            .replace("{{ICON_B64}}", icon_b64).replace("{{VERSION}}", VERSION)
+            .replace("{{RELEASE}}", RELEASE).replace("{{BUILD}}", f" (build {BUILD})" if BUILD else ""))
 
 # 1) single file
 out = HERE / "dist" / "QuickPDF.html"
