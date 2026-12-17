@@ -112,7 +112,7 @@ async function loadLibraries() {
 }
 function docParams(bytes) {
   return { data: bytes, worker: S.pdfWorker, BinaryDataFactory: EmbeddedData, useWorkerFetch: false, cMapUrl: 'x/', cMapPacked: true,
-           standardFontDataUrl: 'x/', wasmUrl: 'x/', isEvalSupported: false, enableScripting: false };
+           standardFontDataUrl: 'x/', useSystemFonts: false, wasmUrl: 'x/', isEvalSupported: false, enableScripting: false };
 }
 
 /* ============================== small helpers ============================== */

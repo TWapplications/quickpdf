@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Privacy rule enforced by the browser: this page may only connect to its own web address (for updates).
+     Documents and signatures can never be sent to any other site. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data: blob:; connect-src 'self'; manifest-src 'self'; frame-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
 <title>QuickPDF</title>
 <link rel="icon" href="data:image/png;base64,{{ICON_B64}}">
 <meta name="app-version" content="{{VERSION}}">
