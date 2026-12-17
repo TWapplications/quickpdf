@@ -298,7 +298,9 @@ async function openFile(file, handle = null) {
     renderAllAnnots();
     updateTitle();
     status(`Opened ${file.name}: ${pdf.numPages} page${pdf.numPages === 1 ? '' : 's'}` +
-           (items.length ? `, ${items.length} editable annotation${items.length === 1 ? '' : 's'}` : ''), 5000);
+           (items.length ? `, ${items.length} editable annotation${items.length === 1 ? '' : 's'}` : '') +
+           (S.launchNote ? `  |  ${S.launchNote}` : ''), S.launchNote ? 0 : 5000);
+    S.launchNote = '';
   } catch (e) {
     console.error(e);
     alert((e && e.name === 'PasswordException') ? 'This PDF is password protected, which isn\'t supported yet.'
@@ -2247,8 +2249,11 @@ let libsReady = null;
 function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
   window.launchQueue.setConsumer(async (params) => {
-    const handle = await claimLaunchFile(params.files || []);
+    const files = params.files || [];
+    const handle = await claimLaunchFile(files);
     if (!handle) return;
+    // shows how Edge handed over the files (helps sort out multi-file opening)
+    S.launchNote = files.length > 1 ? `Edge sent this window ${files.length} files: ${files.map((f) => f.name).join(', ')}` : '';
     S.launching = true;
     hideSplash();
     try {
