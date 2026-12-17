@@ -255,8 +255,17 @@ function stampLayout(it) {
   const lines = stampLines(it);
   let h = ST.padY + 1, w = stampUnits(lines[0]);
   lines.slice(1).forEach((t, j) => { const f = stampLineF(it, j + 1); h += ST.gap + f; w = Math.max(w, stampUnits(t) * f); });
-  if (it.sigLine) { const k = it.sigScale || 1; h += ST.gap + ST.sigH * k; w = Math.max(w, ST.sigMinW * Math.max(1, k)); }
+  if (it.sigLine) { w = Math.max(w, ST.sigMinW); h += ST.gap + sigRowH(it, w); }
   return { wu: w + 2 * ST.padX, hu: h + ST.padY };
+}
+// Height of the signature row (units). The box width follows the wording, so a bigger signature
+// only gets taller while it still fits across the stamp; with no signature it is space to sign by hand.
+function sigRowH(it, innerW) {
+  const want = ST.sigH * (it.sigScale || 1);
+  if (!(it.img || it.sigStrokes)) return want;
+  const xMark = !it.lineStyle || it.lineStyle === 'x';
+  const avail = (innerW - (xMark ? stampUnits('X') * ST.sub + 0.12 : 0)) * 0.94;
+  return Math.max(ST.sigH, Math.min(want + 0.1, avail / (it.sigAspect || 3)) - 0.1);
 }
 const stampAspect = (it) => { const l = stampLayout(it); return l.wu / l.hu; };
 const stampHFor = (it, size) => size * stampLayout(it).hu / STAMP_H1;     // size = height a one-line stamp would have
@@ -282,13 +291,13 @@ function stampParts(it) {
   let rule = null, sig = null;
   if (it.sigLine) {
     cur += ST.gap * u;
-    const k = it.sigScale || 1, f = ST.sub * u, x0 = it.x + ST.padX * u * sx, x2 = it.x + it.w - ST.padX * u * sx, base = cur + ST.sigH * k * u - 0.05 * u;
+    const rowH = sigRowH(it, L.wu - 2 * ST.padX), f = ST.sub * u, x0 = it.x + ST.padX * u * sx, x2 = it.x + it.w - ST.padX * u * sx, base = cur + rowH * u - 0.05 * u;
     const xMark = !it.lineStyle || it.lineStyle === 'x';
     if (xMark) texts.push({ t: 'X', f, x: x0, y: base, w: stampUnits('X') * f });
     const x1 = xMark ? x0 + stampUnits('X') * f + 0.12 * u : x0;
     rule = { x1, x2, y: base, sw: STAMP_H1 * u * 0.036, dash: it.lineStyle === 'dash' ? [0.32 * u, 0.2 * u] : null };
     if (it.img || it.sigStrokes) {                // the signature sits on the line, dipping just below it
-      const hMax = (ST.sigH * k + 0.1) * u, wMax = (x2 - x1) * 0.94, a = it.sigAspect || 3;
+      const hMax = (rowH + 0.1) * u, wMax = (x2 - x1) * 0.94, a = it.sigAspect || 3;
       let h = hMax, w = h * a;
       if (w > wMax) { w = wMax; h = w / a; }
       sig = { x: x1 + (x2 - x1 - w) / 2, y: base + 0.18 * u - h, w, h };
