@@ -13,12 +13,12 @@
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
   ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['highlight', 'Highlight', 'G'],
-  ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['whiteout', 'Whiteout', 'W'], ['redact', 'Redact', 'X'],
+  ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['whiteout', 'Whiteout', 'W'], ['redact', 'Redact', 'X'],
 ];
 const SHAPES = [
   ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
   ['underline', 'Underline', 'U'], ['strike', 'Strikethrough', 'K'], ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
-  ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'], ['stamp', 'COPY stamp', 'C'],
+  ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
 ];
 const KEYED_TOOLS = [...TOOLS, ...SHAPES].filter((t) => t[2]);
 const TOOL_TIPS = {
@@ -34,7 +34,7 @@ const TOOL_TIPS = {
   pen: 'Freehand pen: draw with the mouse',
   check: 'Tick: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
   marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
-  stamp: 'COPY stamp: click to place (or drag to size it). Double-click a stamp to change its wording, e.g. PAID or RECEIVED',
+  stamp: 'Stamp (COPY, PAID…): click to place, or drag to size it. Double-click a stamp to change its wording, size or pages',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
   whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it)',
   redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
@@ -240,6 +240,11 @@ function contrastOn(hex) {
 }
 // Text stamp (COPY, PAID…): bold capitals in a rounded border. Width follows the wording.
 const STAMP_PAD = 0.34, STAMP_FS = 0.56;
+const STAMP_SIZES = [['Small', 24], ['Medium', 36], ['Large', 52], ['Extra large', 72]];   // stamp height in points
+const STAMP_SIZE_KEY = 'quickpdf.stampSize.v1';
+function stampDefaultH() { const v = +localStorage.getItem(STAMP_SIZE_KEY); return v >= 8 && v <= 200 ? v : 36; }
+function setStampDefaultH(h) { try { localStorage.setItem(STAMP_SIZE_KEY, String(h)); } catch (e) { /* ignore */ } }
+const stampSizeFor = (kind) => (kind === 'stamp' ? stampDefaultH() : STAMP_SIZE[kind]);
 const stampLabel = (it) => it.label || 'COPY';
 function stampUnits(label) { measureCtx.font = 'bold 100px Helvetica, Arial, sans-serif'; return measureCtx.measureText(label).width / 100; }
 const stampAspect = (label) => stampUnits(label) * STAMP_FS + 2 * STAMP_PAD;
@@ -271,6 +276,8 @@ function stampDialog(it, isNew) {
   } else if (onPages.length === n && n > 1) scope = 'all';
   else if (onPages.length > 1) { scope = 'some'; list = onPages.map((p) => p + 1).join(', '); }
   $('#st-label').value = stampLabel(it);
+  stampDialog.size = null;                          // a size button only changes the size when clicked
+  markStampSize(isNew ? stampDefaultH() : it.h);
   $('#st-pages').style.display = n > 1 ? '' : 'none';
   $('#st-count').textContent = `(${n})`;
   $('#st-list').value = list;
@@ -281,6 +288,11 @@ function stampDialog(it, isNew) {
   dlg.showModal();
   if (isNew && n > 1) dlg.querySelector('input[name="st-scope"]:checked').focus(); else $('#st-label').select();
 }
+function markStampSize(h) {
+  $('#st-sizes').querySelectorAll('[data-h]').forEach((b) => b.classList.toggle('on', Math.abs(+b.dataset.h - h) < 0.5));
+}
+$('#st-sizes').innerHTML = STAMP_SIZES.map(([n, h]) => `<button type="button" data-h="${h}">${n}</button>`).join('');
+$('#st-sizes').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { stampDialog.size = +b.dataset.h; markStampSize(stampDialog.size); } };
 $('#st-list').addEventListener('focus', () => { $('#dlg-stamp input[value="some"]').checked = true; });
 $('#dlg-stamp .st-quick').onclick = (e) => { const b = e.target.closest('[data-w]'); if (b) { $('#st-label').value = b.dataset.w; $('#st-label').focus(); } };
 $('#st-cancel').onclick = () => $('#dlg-stamp').close();
@@ -296,15 +308,17 @@ $('#stamp-form').addEventListener('submit', (e) => {
     pages = r;
   }
   if (dlg.dataset.isNew) try { localStorage.setItem(STAMP_SCOPE_KEY, JSON.stringify({ scope, list: $('#st-list').value })); } catch (err) { /* ignore */ }
-  applyStamp(it, label, pages, !dlg.dataset.isNew);
+  if (stampDialog.size) { setStampDefaultH(stampDialog.size); renderSettingsStamp(); }
+  applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size);
 });
-function applyStamp(it, label, pages, takeSnapshot) {
+function applyStamp(it, label, pages, takeSnapshot, newH = null) {
   if (takeSnapshot) snapshot();               // a new stamp: undo already removes it and its copies in one go
   const group = stampGroup(it);
   it.group ||= 'st' + it.id;
-  const cx = it.x + it.w / 2;
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+  if (newH) { it.h = newH; it.y = cy - newH / 2; }
   it.label = label; it.w = it.h * stampAspect(label); it.x = cx - it.w / 2;
-  for (const g of group) if (g !== it) { const c = g.x + g.w / 2; Object.assign(g, { label, group: it.group, w: it.w, h: it.h }); g.x = c - g.w / 2; }
+  for (const g of group) if (g !== it) { const c = g.x + g.w / 2, cy2 = g.y + g.h / 2; Object.assign(g, { label, group: it.group, w: it.w, h: it.h }); g.x = c - g.w / 2; g.y = cy2 - g.h / 2; }
   const have = new Map(group.map((g) => [g.page, g]));
   for (const p of pages) {
     if (have.has(p)) continue;
@@ -1190,7 +1204,7 @@ viewer.addEventListener('pointerup', (e) => {
     pg.preview = '';
     const a = stampKindAspect(d.kind);
     let s = Math.max(Math.abs(d.cx - d.x) / a, Math.abs(d.cy - d.y)), x, y;
-    if (s < 6 / S.zoom) { s = STAMP_SIZE[d.kind]; x = d.x - s * a / 2; y = d.y - s / 2; }
+    if (s < 6 / S.zoom) { s = stampSizeFor(d.kind); x = d.x - s * a / 2; y = d.y - s / 2; }
     else { x = d.cx < d.x ? d.x - s * a : d.x; y = d.cy < d.y ? d.y - s : d.y; }
     snapshot();
     const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
@@ -1272,7 +1286,7 @@ function updateGhost(pg, e) {
   if (lastGhostPage && lastGhostPage !== pg) { lastGhostPage.ghost = ''; renderAnnots(lastGhostPage.index); }
   lastGhostPage = pg;
   if (pg && STAMP_KINDS.has(S.tool)) {
-    const [x, y] = toPage(pg, e), s = STAMP_SIZE[S.tool], w = s * stampKindAspect(S.tool);
+    const [x, y] = toPage(pg, e), s = stampSizeFor(S.tool), w = s * stampKindAspect(S.tool);
     const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(), label: 'COPY' };
     pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
     renderAnnots(pg.index);
@@ -1429,13 +1443,42 @@ function saveSigs() {
 }
 const sigById = (id) => S.sigs.items.find((s) => s.id === id);
 const currentSig = () => sigById(S.activeSig) || sigById(S.sigs.fav) || null;
-function refreshSigSelect() {
-  const sel = $('#sig-select');
-  sel.innerHTML = S.sigs.items.map((s) => `<option value="${esc(s.id)}">${s.id === S.sigs.fav ? '★ ' : ''}${esc(s.name)}</option>`).join('') +
-                  '<option value="__new__">+ New signature…</option>';
+function refreshSigSelect() {                 // the Sign button's menu (and the Settings summary)
   const cur = currentSig();
-  sel.value = cur ? cur.id : '__new__';
+  $('#sig-menu').innerHTML = (S.sigs.items.length ? S.sigs.items.map((s) =>
+    `<button data-sig="${esc(s.id)}" class="${cur && s.id === cur.id ? 'on' : ''}"><canvas width="150" height="40"></canvas><span class="name">${esc(s.name)}</span><span class="star">${s.id === S.sigs.fav ? '★' : ''}</span></button>`).join('')
+    : '<div class="empty">No signatures yet.</div>') +
+    '<div class="sep"></div><button data-act="new"><span class="name">+ New signature…</span></button>' +
+    '<button data-act="manage"><span class="name">Manage, rename, choose ★ favourite…</span></button>';
+  $('#sig-menu').querySelectorAll('[data-sig] canvas').forEach((c, i) => drawSigPreview(c, S.sigs.items[i]));
+  const fav = sigById(S.sigs.fav);
+  if ($('#set-sig-info')) $('#set-sig-info').textContent = S.sigs.items.length
+    ? `${S.sigs.items.length} signature${S.sigs.items.length === 1 ? '' : 's'}${fav ? ` · ★ favourite: ${fav.name}` : ''}` : 'No signatures yet';
 }
+function toggleSigMenu() {
+  const m = $('#sig-menu');
+  if (m.classList.contains('open')) { closeSigMenu(); return; }
+  closeShapesMenu();
+  refreshSigSelect();
+  const r = $('#b-sign').getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 300)) + 'px';
+  m.style.top = r.bottom + 6 + 'px';
+  m.classList.add('open'); $('#b-sign').classList.add('menu-open');
+}
+function closeSigMenu() { $('#sig-menu').classList.remove('open'); $('#b-sign')?.classList.remove('menu-open'); }
+$('#sig-menu').onclick = async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  closeSigMenu();
+  if (b.dataset.act === 'new') { await newSignature(); return; }
+  if (b.dataset.act === 'manage') { openSigManager(); return; }
+  S.activeSig = b.dataset.sig;
+  if (S.pdf) { setTool('signature'); viewer.focus(); status(`${currentSig().name}: click to place it, or drag to set the size. Esc to cancel.`); }
+  else status('Open a PDF first.', 3000);
+};
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#sig-menu, #b-sign')) closeSigMenu(); }, true);
+window.addEventListener('blur', () => closeSigMenu());
+function openSigManager() { renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); }
 function drawSigPreview(canvas, sig, color = '#0d2a8a') {
   const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
@@ -1688,7 +1731,7 @@ function renderSigList(selId = sigListSel) {
     ul.appendChild(li);
   }
 }
-$('#b-sigs').onclick = () => { renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); };
+
 $('#sigs-close').onclick = () => $('#dlg-sigs').close();
 $('#sigs-new').onclick = () => newSignature();
 $('#sigs-rename').onclick = () => {
@@ -1705,12 +1748,6 @@ $('#sigs-delete').onclick = () => {
   saveSigs(); renderSigList(S.sigs.fav);
 };
 $('#sigs-fav').onclick = () => { if (sigById(sigListSel)) { S.sigs.fav = sigListSel; saveSigs(); renderSigList(); } };
-$('#sig-select').onchange = async (e) => {
-  if (e.target.value === '__new__') { await newSignature(); return; }
-  S.activeSig = e.target.value;
-  setTool('signature');
-  viewer.focus();
-};
 async function useFavourite() {
   if (!S.pdf) return;
   if (!S.sigs.items.length) { await newSignature(); return; }
@@ -2055,7 +2092,23 @@ $('#folders-add').onclick = async () => {
 $('#folders-once').onclick = () => closeFolders('once');
 $('#folders-close').onclick = () => closeFolders($('#dlg-folders').classList.contains('from-save') ? 'cancel' : 'close');
 $('#dlg-folders').addEventListener('cancel', () => setTimeout(() => closeFolders('cancel'), 0));
-$('#b-folders').onclick = () => { $('#help').close(); openFoldersDialog(false); };
+/* ============================== settings ============================== */
+function renderSettingsStamp() {
+  const h = stampDefaultH();
+  $('#set-stamp').innerHTML = STAMP_SIZES.map(([n, v]) => `<button data-h="${v}" class="${Math.abs(v - h) < 0.5 ? 'on' : ''}">${n}</button>`).join('');
+}
+async function openSettings() {
+  refreshSigSelect(); renderSettingsStamp();
+  const n = (await loadFolders().catch(() => [])).length;
+  $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : 'No folders yet: Edge asks before each save';
+  $('#dlg-settings').showModal();
+}
+$('#b-settings').onclick = openSettings;
+$('#set-close').onclick = () => $('#dlg-settings').close();
+$('#set-sig-manage').onclick = () => { $('#dlg-settings').close(); openSigManager(); };
+$('#set-sig-new').onclick = () => { $('#dlg-settings').close(); newSignature(); };
+$('#set-folders').onclick = () => { $('#dlg-settings').close(); openFoldersDialog(false); };
+$('#set-stamp').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { setStampDefaultH(+b.dataset.h); renderSettingsStamp(); } };
 async function saveAs(redacted = false) {
   if (!S.pdf) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
@@ -2268,6 +2321,7 @@ const TOOL_ICONS = {
   signature: ico16('<path d="M3 17c2.5-5 4.5-9 6-9 2 0-1 9 1 9s2.5-5 4-5 0 4 2 4 3-2 5-2"/><line x1="3" y1="21" x2="21" y2="21"/>'),
   whiteout: ico16('<rect x="4" y="6" width="16" height="12" rx="1.5"/><path d="M8 10h8M8 14h5" stroke-dasharray="2 2"/>'),
   redact: '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="7" width="18" height="10" rx="1.5" fill="currentColor"/></svg>',
+  stamp: ico16('<path d="M9 3h6v5l3 3H6l3-3z"/><rect x="4" y="13" width="16" height="4" rx="1"/><line x1="5" y1="21" x2="19" y2="21"/>'),
 };
 S.lastShape = 'rect';
 function updateShapesButton(active) {
@@ -2275,7 +2329,7 @@ function updateShapesButton(active) {
   if (!b) return;
   b.classList.toggle('on', active);
   b.querySelector('.ico').innerHTML = SHAPE_ICONS[S.lastShape].replace('width="20" height="20"', 'width="16" height="16"');
-  b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker, COPY stamp…';
+  b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker…';
   document.querySelectorAll('#shapes-menu [data-shape]').forEach((m) => m.classList.toggle('on', m.dataset.shape === S.tool));
 }
 function toggleShapesMenu() {
@@ -2295,11 +2349,15 @@ window.addEventListener('blur', closeShapesMenu);
 /* ============================== toolbar wiring ============================== */
 function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
-    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker, COPY stamp">` +
+    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker">` +
       `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
+    : id === 'signature'
+    ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign" title="Signatures: pick one to place, or add a new one (Space = your ★ favourite, S = last used)">` +
+      `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
     : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
-    if (e.target.closest('#b-shapes')) { toggleShapesMenu(); return; }
+    if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
+    if (e.target.closest('#b-sign')) { toggleSigMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
   };
   $('#shapes-menu').innerHTML = SHAPES.map(([id, label, key]) =>

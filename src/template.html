@@ -27,7 +27,7 @@ button, select, input { font: inherit; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
 .bar1 { gap: 13px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
 .bar1 > .btn { align-self: center; }
-#b-help { margin-left: auto; }
+#b-settings { margin-left: auto; }
 .pair { display: flex; gap: 8px; align-items: stretch; }   /* Style and Signature stay on the same row */
 .grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 3px 6px; }
 .grp .cap { position: absolute; top: -8px; left: 9px; padding: 0 5px; line-height: 14px; border-radius: 4px;
@@ -123,6 +123,17 @@ body.tool-draw .page { cursor: crosshair; }
 .shapes-btn .caret { margin-left: 5px; font-size: 10px; color: var(--bar-dim); }
 .shapes-btn.on .caret { color: #dfe8ff; }
 .shapes-btn.menu-open { background: #3a404a; }
+#sig-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 290px; max-height: 70vh; overflow-y: auto; padding: 6px;
+            background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; color-scheme: dark; scrollbar-width: thin; }
+#sig-menu.open { display: flex; }
+#sig-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; font: inherit; text-align: left; }
+#sig-menu button:hover { background: #3a404a; }
+#sig-menu button.on { background: #2f3d55; outline: 1px solid var(--accent); }
+#sig-menu canvas { width: 96px; height: 26px; background: #fff; border-radius: 4px; flex: none; }
+#sig-menu .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sig-menu .star { color: #ffca28; }
+#sig-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
+#sig-menu .empty { color: var(--bar-dim); padding: 6px 8px; }
 #shapes-menu { position: fixed; z-index: 70; display: none; grid-template-columns: 1fr 1fr; gap: 2px; width: 410px;
                background: #2d323a; border: 1px solid #4a515d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px #0008; }
 #shapes-menu.open { display: grid; }
@@ -184,6 +195,10 @@ dialog .row .grow { flex: 1; }
 #dlg-stamp .st-quick button { padding: 3px 8px; font-size: 11.5px; font-weight: 700; color: #c62828; }
 #dlg-stamp .st-pages { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e3e7ee; display: flex; flex-direction: column; gap: 7px; }
 #dlg-stamp .st-cap { font-weight: 600; }
+#dlg-stamp .st-size { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+#st-sizes, #set-stamp { display: inline-flex; gap: 4px; }
+#st-sizes button, #set-stamp button { padding: 4px 9px; font-size: 12.5px; }
+#st-sizes button.on, #set-stamp button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 #dlg-stamp .st-pages label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 #st-list { width: 150px; font: inherit; padding: 4px 7px; border: 1px solid #ccd3de; border-radius: 6px; }
 #dlg-stamp .dim { color: #888; font-size: 12px; }
@@ -209,8 +224,10 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #sig-list li canvas { background: #fff; border: 1px solid #e3e7ee; border-radius: 4px; }
 #sig-list .star { color: #e0a800; width: 14px; }
 #sig-list .empty { color: #888; padding: 18px; cursor: default; }
-#help table { border-collapse: collapse; }
-#help td { padding: 3px 10px 3px 0; vertical-align: top; }
+#help { width: 660px; max-width: calc(100vw - 40px); }
+#help td:last-child { text-wrap: pretty; }
+#help table { border-collapse: collapse; line-height: 1.4; }
+#help td { padding: 3px 14px 3px 0; vertical-align: top; }
 #help td:first-child { font-weight: 600; white-space: nowrap; }
 #busy { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #0003; z-index: 50; color: #fff; font-size: 16px; }
 #busy.on { display: flex; }
@@ -225,6 +242,12 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 #toast .sub { font-weight: normal; opacity: .85; margin-left: 6px; }
 #dlg-folders { max-width: 520px; }
+#dlg-settings { width: 500px; }
+#dlg-settings .set-sec { padding: 12px 0; border-top: 1px solid #e3e7ee; }
+#dlg-settings .set-sec:first-of-type { border-top: 0; padding-top: 2px; }
+#dlg-settings .set-h { font-weight: 700; }
+#dlg-settings .set-info { color: #666; font-size: 12.5px; margin: 2px 0 8px; }
+#dlg-settings .set-row { display: flex; flex-wrap: wrap; gap: 6px; }
 #dlg-folders p { margin: 0 0 8px; color: #333; line-height: 1.45; }
 #dlg-folders .hint { color: #666; font-size: 12.5px; }
 #folder-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #e1e5eb; border-radius: 8px; max-height: 200px; overflow: auto; }
@@ -268,12 +291,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <span class="label">Thickness</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Thickness of outlines, lines, underlines and arrows (1–20)">
     <span class="label">Text size</span><input class="num" id="i-size" type="number" min="5" max="96" value="12" title="Size of added text (5–96)">
   </div>
-  <div class="grp">
-    <span class="cap">Signature</span>
-    <select class="sig" id="sig-select" title="Signature to place (Space always uses your ★ favourite)"></select>
-    <button class="btn" id="b-sigs" title="Add, rename, delete signatures; choose favourite">Manage…</button>
   </div>
-  </div>
+  <button class="btn icon" id="b-settings" title="Settings: signatures, stamp size, quick saving folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
   <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
 </div>
 
@@ -350,6 +369,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <h2>Stamp</h2>
     <label class="st-lbl">Wording <input id="st-label" maxlength="30" autocomplete="off" spellcheck="false"></label>
     <div class="st-quick"><button type="button" data-w="COPY">COPY</button><button type="button" data-w="PAID">PAID</button><button type="button" data-w="RECEIVED">RECEIVED</button><button type="button" data-w="ORIGINAL">ORIGINAL</button><button type="button" data-w="DUPLICATE">DUPLICATE</button></div>
+    <div class="st-size"><span class="st-cap">Size</span><span id="st-sizes"></span></div>
     <div class="st-pages" id="st-pages">
       <div class="st-cap">Put it on</div>
       <label><input type="radio" name="st-scope" value="this"> This page only</label>
@@ -359,6 +379,16 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     </div>
     <div class="row"><span class="dim">Enter = OK</span><span class="grow"></span><button type="button" id="st-cancel">Cancel</button><button class="primary" id="st-ok" value="ok">OK</button></div>
   </form>
+</dialog>
+<dialog id="dlg-settings">
+  <h2>Settings</h2>
+  <div class="set-sec"><div class="set-h">Signatures</div><div class="set-info" id="set-sig-info"></div>
+    <div class="set-row"><button id="set-sig-new">+ New signature…</button><button id="set-sig-manage">Manage, rename, choose ★ favourite…</button></div></div>
+  <div class="set-sec"><div class="set-h">Stamp size for new stamps</div><div class="set-info">You can still drag a stamp's corner to resize it.</div>
+    <div class="set-row" id="set-stamp"></div></div>
+  <div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
+    <div class="set-row"><button id="set-folders">Quick saving folders…</button></div></div>
+  <div class="row"><span class="grow"></span><button class="primary" id="set-close">Close</button></div>
 </dialog>
 <dialog id="dlg-folders">
   <h2>Quick saving</h2>
@@ -374,7 +404,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <dialog id="help">
   <h2>Shortcuts</h2>
   <table>
-    <tr><td>V</td><td>Select: click, drag to move, drag corner squares to resize, Del to delete, double-click text to edit, arrows to nudge</td></tr>
+    <tr><td>V</td><td>Select: click an item, drag to move, drag a corner to resize. Del deletes, arrows nudge, double-click text to edit</td></tr>
     <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
     <tr><td>T</td><td>Text: click and type. Esc or click elsewhere to finish</td></tr>
     <tr><td>G</td><td>Highlight (see-through box)</td></tr>
@@ -382,26 +412,26 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle)</td></tr>
     <tr><td>L / A</td><td>Line / arrow (Shift = snap to 45°)</td></tr>
     <tr><td>U / K</td><td>Underline / strikethrough</td></tr>
-    <tr><td>B</td><td>Speech bubble: drag (or click), type, then drag the round handle to point the tail</td></tr>
+    <tr><td>B</td><td>Speech bubble: drag (or click) and type. Drag the round handle to point the tail</td></tr>
     <tr><td>P</td><td>Freehand pen</td></tr>
     <tr><td>Y / N</td><td>Tick / cross: click to stamp, drag to size</td></tr>
     <tr><td>M</td><td>Numbered marker: 1, 2, 3… (double-click one to change its number)</td></tr>
     <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
-    <tr><td>S</td><td>Signature tool with the signature chosen in the toolbar</td></tr>
-    <tr><td></td><td>New signatures can be drawn, typed in a handwriting font, or uploaded from a picture (Signature → Manage… → New…)</td></tr>
-    <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Save redacted…" to really remove)</td></tr>
-    <tr><td>Page Up / Down</td><td>Previous / next page. The page box at the bottom right also has ◀ ▶, a page number you can type, and a button to show or hide the page previews</td></tr>
-    <tr><td>C</td><td>COPY stamp (in Shapes). In files with several pages you choose this page, all pages or a list such as 1-3, 5. Double-click a stamp to change its wording or pages</td></tr>
-    <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file, when several PDFs are open (Ctrl+O and select several, or drag several in). They show as tabs above the page: ✓ = saved, orange dot = unsaved changes, × or middle-click closes one, + opens more next to them</td></tr>
-    <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl+ +/− step through the zoom sizes, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. The zoom controls are in the box at the bottom right: click the % to pick a size (25–400%) or type your own</td></tr>
+    <tr><td>S / Sign ▾</td><td>Last used signature. The Sign ▾ menu picks another one or adds a new one (drawn, typed in a handwriting font, or a picture)</td></tr>
+    <tr><td>W / X</td><td>Whiteout / black Redact box. These only cover: use "Save redacted…" to really remove what's underneath</td></tr>
+    <tr><td>Page Up / Down</td><td>Previous / next page. The box at the bottom right also has ◀ ▶, a page number you can type, and the page previews button</td></tr>
+    <tr><td>C</td><td>Stamp (COPY, PAID…) on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
+    <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
+    <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
-    <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as. Ctrl+O = Open. Ctrl+P = Print</td></tr>
+    <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
   </table>
   <div class="row about"><span><b>QuickPDF</b> · Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
-    <span class="grow"></span><button id="b-folders">Quick saving folders…</button><button class="primary" id="help-close">Close</button></div>
+    <span class="grow"></span><button class="primary" id="help-close">Close</button></div>
 </dialog>
 
 <div id="shapes-menu" role="menu"></div>
+<div id="sig-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
