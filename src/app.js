@@ -262,7 +262,7 @@ function defaultSigSize(aspect) {
 
 /* ============================== opening documents ============================== */
 async function openFile(file, handle = null) {
-  if (S.dirty && !confirm('You have unsaved changes. Open another file anyway?')) return;
+  if (S.dirty && !confirm('You have unsaved changes. Open another file anyway?')) return false;
   const token = ++S.docToken;
   busy(true, 'Opening…');
   try {
@@ -285,7 +285,7 @@ async function openFile(file, handle = null) {
         }
       } catch (e) { console.warn('Could not restore annotations as editable', e); }
     }
-    if (token !== S.docToken) { closeDoc(pdf); return; }
+    if (token !== S.docToken) { closeDoc(pdf); return false; }
     if (S.pdf) closeDoc(S.pdf);
     Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, undo: [], redo: [],
                        dirty: false, selected: new Set() });
@@ -299,8 +299,8 @@ async function openFile(file, handle = null) {
     updateTitle();
     status(`Opened ${file.name}: ${pdf.numPages} page${pdf.numPages === 1 ? '' : 's'}` +
            (items.length ? `, ${items.length} editable annotation${items.length === 1 ? '' : 's'}` : '') +
-           (S.launchNote ? `  |  ${S.launchNote}` : ''), S.launchNote ? 0 : 5000);
-    S.launchNote = '';
+           '', 5000);
+    return true;
   } catch (e) {
     console.error(e);
     alert((e && e.name === 'PasswordException') ? 'This PDF is password protected, which isn\'t supported yet.'
@@ -1965,7 +1965,7 @@ async function saveAs(redacted = false) {
     download(bytes, suggested);
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
-  if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; updateTitle(); }
+  if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; updateTitle(); markListSaved(); }
   if (ok && redacted) alert('Saved the redacted copy.\n\nEverything under the Whiteout/Redact boxes is permanently removed in that copy ' +
                             '(those pages are saved as images). Your original file is unchanged.');
 }
@@ -1976,7 +1976,8 @@ async function writeOut(fn, marksClean = true) {
     const where = await fn();
     if (marksClean) { S.dirty = false; updateTitle(); }
     status('Saved ' + where, 6000);
-    toast('✓ Saved', where);
+    if (marksClean) markListSaved();
+    toast('✓ Saved', where + (S.listIdx < S.list.length - 1 ? '  ·  next file: Ctrl+PgDn' : ''));
     return true;
   } catch (e) {
     console.error(e);
@@ -2050,13 +2051,13 @@ async function printDoc() {
 async function openDialog() {
   if (window.showOpenFilePicker) {
     try {
-      const [h] = await window.showOpenFilePicker({ types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
-      return openFile(await h.getFile(), h);
+      const hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      return openFiles(hs.map((h) => ({ handle: h, name: h.name })));
     } catch (e) { if (e.name === 'AbortError') return; }
   }
   $('#file-input').click();
 }
-$('#file-input').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); };
+$('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openFiles(fs.map((f) => ({ file: f, name: f.name }))); };
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
@@ -2064,13 +2065,20 @@ window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
   if (document.querySelector('dialog[open]')) return;
-  const item = [...(e.dataTransfer?.items || [])].find((i) => i.kind === 'file');
-  if (!item) return;
-  let handle = null;
-  try { handle = item.getAsFileSystemHandle ? await item.getAsFileSystemHandle() : null; } catch (err) { handle = null; }
-  const file = handle && handle.kind === 'file' ? await handle.getFile() : item.getAsFile();
-  if (!file || !/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { alert('Please drop a PDF file.'); return; }
-  openFile(file, handle && handle.kind === 'file' ? handle : null);
+  const items = [...(e.dataTransfer?.items || [])].filter((i) => i.kind === 'file');
+  if (!items.length) return;
+  // read every handle before awaiting anything: the drop data is gone after the first await
+  const pending = items.map((item) => [item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null), item.getAsFile()]);
+  const entries = [];
+  for (const [hp, f] of pending) {
+    const handle = await hp;
+    const file = handle && handle.kind === 'file' ? null : f;
+    const name = handle?.name || f?.name || '';
+    if (!/\.pdf$/i.test(name) && f?.type !== 'application/pdf') continue;
+    entries.push(handle && handle.kind === 'file' ? { handle, name } : { file, name });
+  }
+  if (!entries.length) { alert('Please drop a PDF file.'); return; }
+  openFiles(entries);
 });
 window.addEventListener('beforeunload', (e) => { if (S.dirty && !S.restarting) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -2083,6 +2091,7 @@ window.addEventListener('keydown', (e) => {
     if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); return; }
     if (k === 'o') { e.preventDefault(); openDialog(); return; }
     if (k === 'p') { e.preventDefault(); printDoc(); return; }
+    if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); nextFile(e.key === 'PageDown' ? 1 : -1); return; }
     if (k === '=' || k === '+') { e.preventDefault(); zoomStep(1); return; }
     if (k === '-') { e.preventDefault(); zoomStep(-1); return; }
     if (k === '0') { e.preventDefault(); setZoom(1); return; }
@@ -2249,39 +2258,92 @@ let libsReady = null;
 function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
   window.launchQueue.setConsumer(async (params) => {
-    const files = params.files || [];
-    const handle = await claimLaunchFile(files);
-    if (!handle) return;
+    const files = (params.files || []).filter((h) => h.kind === 'file');
+    if (!files.length) return;
     // shows how Edge handed over the files (helps sort out multi-file opening)
-    S.launchNote = files.length > 1 ? `Edge sent this window ${files.length} files: ${files.map((f) => f.name).join(', ')}` : '';
     S.launching = true;
     hideSplash();
     try {
-      const file = await handle.getFile();
       await libsReady;
-      await openFile(file, handle);
+      await addLaunchedFiles(files);
     } catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
     finally { S.launching = false; if (!S.pdf) showSplash(); }
   });
 }
-// Selecting several PDFs in Explorer and pressing Enter opens one QuickPDF window per file, but Edge
-// gives EVERY window the whole list. Each window claims the first file no other window has claimed yet
-// (a browser lock shared by all QuickPDF windows), so each file opens once. The claim is let go after a
-// while, so opening the same files again later works normally.
-async function claimLaunchFile(files) {
-  if (files.length <= 1 || !navigator.locks) return files[0] || null;
-  const batch = files.map((f) => f.name).join('|');
-  for (let i = 0; i < files.length; i++) {
-    const got = await new Promise((resolve) => {
-      navigator.locks.request(`quickpdf-launch:${batch}:${i}`, { ifAvailable: true }, (lock) => {
-        resolve(!!lock);
-        return lock ? sleep(20000) : null;           // keep the claim for 20 s
-      }).catch(() => resolve(false));
-    });
-    if (got) return files[i];
-  }
-  return files[0];                         // more windows than files: should not happen
+/* ============================== several files in one window ============================== */
+// Opening several PDFs at once (Explorer, Open dialog, drag and drop) puts them in one list; the bottom
+// bar switches between them. Each switch re-reads the file, so a file saved earlier shows its signature.
+S.list = []; S.listIdx = -1;
+async function openEntry(i) {
+  const e = S.list[i];
+  if (!e) return false;
+  let file;
+  try { file = e.handle ? await e.handle.getFile() : e.file; }
+  catch (err) { alert(`Could not open ${e.name}:\n${err.message}`); return false; }
+  const ok = await openFile(file, e.handle || null);
+  if (ok) S.listIdx = i;
+  updateFileSwitcher();
+  return ok;
 }
+async function openFiles(entries) {          // a new list replaces the old one
+  if (!entries.length) return;
+  if (S.dirty && !confirm('You have unsaved changes. Open other files anyway?')) return;
+  S.dirty = false;
+  S.list = entries.map((e) => ({ ...e, saved: false })); S.listIdx = -1;
+  await openEntry(0);
+}
+async function addLaunchedFiles(handles) {    // files opened from Explorer
+  const entries = handles.map((h) => ({ handle: h, name: h.name }));
+  if (!S.dirty || !S.pdf) return openFiles(entries);
+  // unsaved work: keep it open and add the new files to the list (skipping ones already there)
+  const fresh = [];
+  for (const e of entries) {
+    let dup = false;
+    for (const o of S.list) if (o.handle && (await o.handle.isSameEntry(e.handle).catch(() => false))) { dup = true; break; }
+    if (!dup) fresh.push({ ...e, saved: false });
+  }
+  if (!S.list.length && S.pdf) S.list = [{ handle: S.fileHandle, name: S.fileName, saved: false }], S.listIdx = 0;
+  S.list.push(...fresh);
+  updateFileSwitcher();
+  toast(`Added ${fresh.length} file${fresh.length === 1 ? '' : 's'}`, 'switch files at the bottom right (Ctrl+PgDn)', 3500);
+}
+function nextFile(dir = 1) {
+  if (S.list.length < 2) return;
+  const i = S.listIdx + dir;
+  if (i >= 0 && i < S.list.length) openEntry(i);
+}
+function updateFileSwitcher() {
+  const n = S.list.length, i = S.listIdx;
+  $('#filesw').classList.toggle('on', n > 1);
+  if (n < 2) { closeFilesMenu(); return; }
+  $('#fs-label').textContent = `File ${i + 1} of ${n}`;
+  $('#fs-prev').disabled = i <= 0; $('#fs-next').disabled = i >= n - 1;
+  if ($('#files-menu').classList.contains('open')) buildFilesMenu();
+}
+function markListSaved() {                  // called after a save: tick it off, follow a Save as
+  const e = S.list[S.listIdx];
+  if (!e) return;
+  e.saved = true;
+  if (S.fileHandle && e.handle !== S.fileHandle) { e.handle = S.fileHandle; e.file = null; }
+  e.name = S.fileName || e.name;
+  updateFileSwitcher();
+}
+function buildFilesMenu() {
+  $('#files-menu').innerHTML = S.list.map((e, i) =>
+    `<button data-i="${i}" class="${i === S.listIdx ? 'on' : ''}"><span class="tick">${e.saved ? '✓' : ''}</span>${esc(e.name)}</button>`).join('');
+}
+function closeFilesMenu() { $('#files-menu').classList.remove('open'); }
+$('#fs-prev').onclick = () => nextFile(-1);
+$('#fs-next').onclick = () => nextFile(1);
+$('#fs-label').onclick = () => {
+  const m = $('#files-menu');
+  if (m.classList.contains('open')) return closeFilesMenu();
+  buildFilesMenu(); m.classList.add('open');
+  m.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+};
+$('#files-menu').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) { closeFilesMenu(); if (+b.dataset.i !== S.listIdx) openEntry(+b.dataset.i); } };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#files-menu, #fs-label')) closeFilesMenu(); }, true);
+
 function showSplash() { if (!S.pdf && !S.launching) $('#empty').classList.add('show'); }
 function hideSplash() { $('#empty').classList.remove('show'); }
 
@@ -2308,4 +2370,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, claimLaunchFile, addFolder, loadFolders, save };
+window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, addFolder, loadFolders, save };

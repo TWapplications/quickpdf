@@ -150,7 +150,21 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 /* ---------- status bar ---------- */
 #statusbar { display: flex; align-items: center; gap: 16px; background: var(--bar); color: var(--bar-dim); padding: 4px 10px; font-size: 12px; min-height: 22px; border-top: 1px solid #1b1e23; }
 #status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#docinfo { display: flex; align-items: center; min-width: 0; max-width: 45%; }
+#docinfo { display: flex; align-items: center; min-width: 0; max-width: 60%; }
+#filesw { display: none; align-items: center; gap: 1px; margin-right: 10px; position: relative; flex: none; }
+#filesw.on { display: inline-flex; }
+#filesw button { background: transparent; color: var(--bar-fg); border: 0; border-radius: 4px; padding: 1px 6px; cursor: pointer; font: inherit; font-size: 12px; }
+#filesw button:hover { background: #3a404a; }
+#filesw button:disabled { opacity: .35; cursor: default; background: transparent; }
+#fs-label { font-weight: 600; }
+#files-menu { position: absolute; right: 0; bottom: calc(100% + 8px); display: none; flex-direction: column; min-width: 260px; max-width: 460px; max-height: 60vh;
+              overflow-y: auto; padding: 6px; background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 6px 24px #0008; z-index: 40;
+              color-scheme: dark; scrollbar-width: thin; }
+#files-menu.open { display: flex; }
+#filesw #files-menu button { text-align: left; padding: 6px 8px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#filesw #files-menu button.on { background: var(--accent); color: #fff; }
+#files-menu .tick { display: inline-block; width: 18px; color: #66bb6a; font-weight: 700; }
+#files-menu button.on .tick { color: #fff; }
 
 /* ---------- dialogs ---------- */
 dialog { border: 0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 40px #0007; }
@@ -278,8 +292,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </div>
 <aside id="thumbs"></aside>
 </div>
-<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
-<input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="filesw"><button id="fs-prev" title="Previous file (Ctrl+Page Up)">◀</button><button id="fs-label" title="Files opened together: click for the list"></button><button id="fs-next" title="Next file (Ctrl+Page Down)">▶</button><div id="files-menu"></div></span><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
+<input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
 <div id="busy"><span id="busy-text">Working…</span></div>
 
 <dialog id="dlg-sig">
@@ -345,6 +359,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td></td><td>New signatures can be drawn, typed in a handwriting font, or uploaded from a picture (Signature → Manage… → New…)</td></tr>
     <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Save redacted…" to really remove)</td></tr>
     <tr><td>Page Up / Down</td><td>Previous / next page. The page box at the bottom right also has ◀ ▶, a page number you can type, and a button to show or hide the page previews</td></tr>
+    <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file, when you opened several PDFs at once. Click "File 2 of 5" at the bottom right for the list (✓ = saved)</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl+ +/− step through the zoom sizes, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. The zoom controls are in the box at the bottom right: click the % to pick a size (25–400%) or type your own</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as. Ctrl+O = Open. Ctrl+P = Print</td></tr>
