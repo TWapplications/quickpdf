@@ -52,6 +52,29 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 
 /* ---------- viewer ---------- */
 #viewer { flex: 1; overflow: auto; position: relative; outline: none; }
+#main { flex: 1; display: flex; min-height: 0; position: relative; }
+/* ---------- page previews ---------- */
+#thumbs { display: none; width: 164px; flex: none; overflow-y: auto; background: #262a31; border-left: 1px solid #1b1e23; padding: 12px 0 60px; }
+body.thumbs-on #thumbs { display: block; }
+.thumb { width: 124px; margin: 0 auto 10px; cursor: pointer; text-align: center; }
+.thumb .pv { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 1px 3px #0008; outline: 2px solid transparent; outline-offset: 2px; border-radius: 1px; }
+.thumb .pv canvas { display: block; width: 100%; height: 100%; }
+.thumb:hover .pv { outline-color: #6b7380; }
+.thumb.cur .pv { outline: 3px solid var(--accent); }
+.thumb .n { color: var(--bar-dim); font-size: 11px; margin-top: 5px; }
+.thumb.cur .n { color: #fff; font-weight: 600; }
+/* ---------- floating page navigator ---------- */
+#pagenav { position: absolute; right: 22px; bottom: 16px; z-index: 20; display: none; align-items: center; gap: 2px;
+           background: #23272eee; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 22px; padding: 4px 6px; box-shadow: 0 4px 16px #0006; }
+#pagenav.on { display: flex; }
+body.thumbs-on #pagenav { right: 186px; }
+#pagenav button { background: transparent; color: var(--bar-fg); border: 0; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
+#pagenav button:hover { background: #3a404a; }
+#pagenav button:disabled { opacity: .35; cursor: default; background: transparent; }
+#pagenav #nav-thumbs.on { background: var(--accent); color: #fff; }
+#pagenav input { width: 38px; text-align: center; background: #1d2026; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 6px; padding: 3px 2px; font: inherit; }
+#pagenav .of { color: var(--bar-dim); margin: 0 4px 0 5px; white-space: nowrap; }
+#pagenav .div { width: 1px; align-self: stretch; background: #454c58; margin: 3px 4px; }
 #pages { display: flex; flex-direction: column; align-items: center; padding: 16px 24px 40px; width: max-content; min-width: 100%; }
 .page { position: relative; background: #fff; margin-bottom: 14px; box-shadow: 0 1px 4px #0007; flex: none; overflow: hidden; }
 .page canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -137,6 +160,11 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #update button { border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
 #update .go { background: #fff; color: #1f6feb; font-weight: 600; }
 #update .later { background: transparent; color: #dbe6ff; }
+#toast { position: fixed; left: 50%; top: 132px; transform: translate(-50%, -8px); z-index: 80; opacity: 0; pointer-events: none;
+         background: #2e7d32; color: #fff; padding: 10px 18px; border-radius: 10px; font-size: 14px; font-weight: 600;
+         box-shadow: 0 6px 24px #0007; transition: opacity .18s, transform .18s; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#toast.on { opacity: 1; transform: translate(-50%, 0); }
+#toast .sub { font-weight: normal; opacity: .85; margin-left: 6px; }
 #help .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
 #help .about .build { color: #999; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
@@ -192,6 +220,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   </div>
 </div>
 
+<div id="main">
 <div id="viewer" tabindex="0">
   <div id="pages"></div>
   <div id="empty">
@@ -202,6 +231,18 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
       <div class="hint">…or drag a PDF onto this window. &nbsp;Press <b>?</b> for shortcuts.</div>
     </div>
   </div>
+</div>
+<div id="pagenav" title="Page navigation">
+  <button id="nav-prev" title="Previous page (Page Up)">◀</button>
+  <input id="nav-input" type="text" inputmode="numeric" title="Type a page number and press Enter">
+  <span class="of">of <span id="nav-total">0</span></span>
+  <button id="nav-next" title="Next page (Page Down)">▶</button>
+  <span class="div"></span>
+  <button id="nav-thumbs" title="Show or hide page previews">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="9" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></svg>
+  </button>
+</div>
+<aside id="thumbs"></aside>
 </div>
 <div id="status">Ready.</div>
 <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
@@ -258,6 +299,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>S</td><td>Signature tool with the signature chosen in the toolbar</td></tr>
     <tr><td></td><td>New signatures can be drawn, typed in a handwriting font, or uploaded from a picture (Signature → Manage… → New…)</td></tr>
     <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Save redacted…" to really remove)</td></tr>
+    <tr><td>Page Up / Down</td><td>Previous / next page. The page box at the bottom right also has ◀ ▶, a page number you can type, and a button to show or hide the page previews</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl+ +/− zoom, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as. Ctrl+O = Open. Ctrl+P = Print</td></tr>
@@ -267,6 +309,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </dialog>
 
 <div id="shapes-menu" role="menu"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
 {{RESOURCES}}

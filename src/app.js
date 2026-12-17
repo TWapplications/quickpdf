@@ -143,6 +143,14 @@ function status(msg, ms = 0) {
   clearTimeout(statusTimer);
   if (ms) statusTimer = setTimeout(() => ($('#status').textContent = TOOL_TIPS[S.tool] || ''), ms);
 }
+let toastTimer = null;
+function toast(msg, sub = '', ms = 2200) {          // short banner that fades away by itself
+  const el = $('#toast');
+  el.innerHTML = esc(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), ms);
+}
 function busy(on, text = 'Working…') { $('#busy').classList.toggle('on', on); $('#busy-text').textContent = text; }
 const measureCtx = document.createElement('canvas').getContext('2d');
 function textSize(it) {
@@ -282,6 +290,7 @@ async function openFile(file, handle = null) {
                        dirty: false, selected: new Set() });
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
+    buildThumbs();                   // before zooming: the preview panel changes the width available
     $('#empty').style.display = 'none';
     openZoom();
     viewer.scrollTop = 0;
@@ -546,8 +555,127 @@ function evictFarPages() {
   }
 }
 function updatePageLabel() {
-  if (S.pages.length) $('#page-label').textContent = `Page ${currentPage() + 1} / ${S.pages.length}`;
+  if (!S.pages.length) return;
+  const cur = currentPage();
+  $('#page-label').textContent = `Page ${cur + 1} / ${S.pages.length}`;
+  updateNav(cur);
 }
+
+/* ============================== page previews & page navigator ============================== */
+// Previews are drawn only while the panel is open, only for previews near its visible part, and only
+// when the main view has nothing left to draw, so they never slow down scrolling or zooming.
+const THUMB_W = 124, THUMB_KEY = 'quickpdf.thumbs.v1', THUMB_KEEP = 150;
+const thumbsEl = $('#thumbs');
+let thumbObserver = null, thumbBusy = false, navCur = -1;
+const thumbQueue = new Set();
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const thumbsWanted = () => { try { return JSON.parse(localStorage.getItem(THUMB_KEY)) ?? true; } catch (e) { return true; } };
+const thumbsShown = () => document.body.classList.contains('thumbs-on');
+function setThumbsShown(on) {
+  document.body.classList.toggle('thumbs-on', on);
+  $('#nav-thumbs').classList.toggle('on', on);
+  if (on) { navCur = -1; updatePageLabel(); pumpThumbs(); }
+  scheduleRender(30);
+}
+function buildThumbs() {
+  thumbObserver?.disconnect();
+  thumbQueue.clear();
+  thumbsEl.innerHTML = '';
+  navCur = -1;
+  const frag = document.createDocumentFragment();
+  for (const pg of S.pages) {
+    const el = document.createElement('div');
+    el.className = 'thumb';
+    el.dataset.index = pg.index;
+    const h = Math.round(THUMB_W * Math.min(pg.h / pg.w, 2));
+    el.innerHTML = `<div class="pv" style="width:${THUMB_W}px;height:${h}px"></div><div class="n">${pg.index + 1}</div>`;
+    pg.thumb = { el, pv: el.firstChild, canvas: null };
+    frag.appendChild(el);
+  }
+  thumbsEl.appendChild(frag);
+  thumbObserver = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const pg = S.pages[+e.target.dataset.index];
+      if (!pg || !pg.thumb || pg.thumb.el !== e.target) continue;
+      if (e.isIntersecting) { if (!pg.thumb.canvas) thumbQueue.add(pg); }
+      else {
+        thumbQueue.delete(pg);
+        if (pg.thumb.canvas && thumbsEl.querySelectorAll('canvas').length > THUMB_KEEP) { pg.thumb.canvas.remove(); pg.thumb.canvas = null; }
+      }
+    }
+    pumpThumbs();
+  }, { root: thumbsEl, rootMargin: '400px 0px' });
+  for (const pg of S.pages) thumbObserver.observe(pg.thumb.el);
+  const many = S.pages.length > 1;
+  $('#pagenav').classList.toggle('on', many);
+  $('#nav-total').textContent = S.pages.length;
+  setThumbsShown(many && thumbsWanted());
+}
+async function pumpThumbs() {
+  if (thumbBusy) return;
+  thumbBusy = true;
+  const token = S.docToken;
+  try {
+    while (thumbQueue.size && token === S.docToken && thumbsShown()) {
+      if (rendering || S.drag) { await sleep(80); continue; }        // the main view always goes first
+      // nearest to the current page first
+      const cur = navCur < 0 ? 0 : navCur;
+      let pg = null;
+      for (const q of thumbQueue) if (!pg || Math.abs(q.index - cur) < Math.abs(pg.index - cur)) pg = q;
+      thumbQueue.delete(pg);
+      if (pg.thumb.canvas) continue;
+      const dpr = window.devicePixelRatio || 1, vp = pg.proxy.getViewport({ scale: (THUMB_W * dpr) / pg.w });
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
+      try { await pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; }
+      catch (e) { continue; }
+      if (token !== S.docToken || !pg.thumb) break;
+      pg.thumb.canvas = c;
+      pg.thumb.pv.appendChild(c);
+      await sleep(0);
+    }
+  } finally { thumbBusy = false; }
+}
+function updateNav(cur) {
+  if (cur === navCur) return;
+  navCur = cur;
+  const input = $('#nav-input');
+  if (document.activeElement !== input) input.value = cur + 1;
+  $('#nav-prev').disabled = cur <= 0;
+  $('#nav-next').disabled = cur >= S.pages.length - 1;
+  thumbsEl.querySelector('.thumb.cur')?.classList.remove('cur');
+  const th = S.pages[cur]?.thumb?.el;
+  if (th) {
+    th.classList.add('cur');
+    if (thumbsShown()) {                       // keep the current page's preview in view
+      const r = th.getBoundingClientRect(), v = thumbsEl.getBoundingClientRect();
+      if (r.top < v.top || r.bottom > v.bottom) thumbsEl.scrollTop += r.top - v.top - (v.height - r.height) / 2;
+    }
+  }
+}
+thumbsEl.addEventListener('click', (e) => { const th = e.target.closest('.thumb'); if (th) goToPage(+th.dataset.index); });
+function topPage() {                 // the page at the top of the window (prev/next count from here)
+  const top = viewer.getBoundingClientRect().top + 20;
+  const i = S.pages.findIndex((pg) => pg.el.getBoundingClientRect().bottom > top);
+  return i < 0 ? S.pages.length - 1 : i;
+}
+$('#nav-prev').onclick = () => goToPage(topPage() - 1);
+$('#nav-next').onclick = () => goToPage(topPage() + 1);
+$('#nav-thumbs').onclick = () => {
+  const on = !thumbsShown();
+  try { localStorage.setItem(THUMB_KEY, JSON.stringify(on)); } catch (e) { /* ignore */ }
+  setThumbsShown(on);
+};
+$('#nav-input').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') {
+    const n = parseInt(e.target.value, 10);
+    if (n >= 1 && n <= S.pages.length) goToPage(n - 1);
+    navCur = -1; e.target.blur(); updatePageLabel();
+  } else if (e.key === 'Escape') { navCur = -1; e.target.blur(); updatePageLabel(); }
+});
+$('#nav-input').addEventListener('focus', (e) => e.target.select());
+$('#nav-input').addEventListener('blur', () => { navCur = -1; updatePageLabel(); });
 
 /* ============================== drawing annotations (SVG) ============================== */
 function itemSvg(it, z, inline = false) {
@@ -1668,6 +1796,7 @@ async function writeOut(fn, marksClean = true) {
     const where = await fn();
     if (marksClean) { S.dirty = false; updateTitle(); }
     status('Saved ' + where, 6000);
+    toast('✓ Saved', where);
     return true;
   } catch (e) {
     console.error(e);
