@@ -152,18 +152,23 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 #status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #docinfo { display: flex; align-items: center; min-width: 0; max-width: 60%; }
 /* ---------- file tabs (when several files are open) ---------- */
-#tabs { display: none; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #1b1e23; overflow-x: auto; overflow-y: hidden;
-        scrollbar-width: thin; color-scheme: dark; flex: none; }
+#tabs { display: none; align-items: flex-end; padding: 6px 8px 0; background: #1b1e23; flex: none; }
+#tablist { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 #tabs.on { display: flex; }
-.tab { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 90px; max-width: 240px; height: 32px; padding: 0 6px 0 12px;
+.tab { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 110px; max-width: 240px; height: 32px; padding: 0 6px 0 12px;
        background: #2a2f37; color: #b9c0cb; border: 1px solid #3a404a; border-bottom: 0; border-radius: 8px 8px 0 0; cursor: pointer; font-size: 12.5px; }
 .tab:hover { background: #333944; color: var(--bar-fg); }
 .tab.cur { background: var(--bg); color: #fff; border-color: #5a616c; font-weight: 600; box-shadow: inset 0 2px 0 var(--accent); }
-.tab .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab .nm { flex: 1; min-width: 0; display: flex; white-space: nowrap; }
+.tab .nm .h { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab .nm .t { flex: none; }
 .tab .tk { color: #66bb6a; font-weight: 700; }
 .tab .dot { color: #ffa726; font-size: 15px; line-height: 1; }
 .tab .x { flex: none; width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: #9aa4b2; cursor: pointer; font-size: 15px; line-height: 1; padding: 0; }
 .tab .x:hover { background: #e53935; color: #fff; }
+#tabs .add { flex: none; align-self: center; width: 28px; height: 26px; margin: 0 4px 3px; border: 1px solid #3a404a; border-radius: 7px; background: #2a2f37;
+             color: var(--bar-fg); font-size: 18px; line-height: 1; cursor: pointer; padding: 0; }
+#tabs .add:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 #tabs .count { flex: none; align-self: center; color: #7f8896; font-size: 11.5px; padding: 0 10px 4px 4px; white-space: nowrap; }
 
 /* ---------- dialogs ---------- */
@@ -360,7 +365,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td></td><td>New signatures can be drawn, typed in a handwriting font, or uploaded from a picture (Signature → Manage… → New…)</td></tr>
     <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Save redacted…" to really remove)</td></tr>
     <tr><td>Page Up / Down</td><td>Previous / next page. The page box at the bottom right also has ◀ ▶, a page number you can type, and a button to show or hide the page previews</td></tr>
-    <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file, when several PDFs are open (Ctrl+O and select several, or drag several in). They show as tabs above the page: ✓ = saved, orange dot = unsaved changes, × or middle-click closes one</td></tr>
+    <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file, when several PDFs are open (Ctrl+O and select several, or drag several in). They show as tabs above the page: ✓ = saved, orange dot = unsaved changes, × or middle-click closes one, + opens more next to them</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl+ +/− step through the zoom sizes, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. The zoom controls are in the box at the bottom right: click the % to pick a size (25–400%) or type your own</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as. Ctrl+O = Open. Ctrl+P = Print</td></tr>

@@ -517,6 +517,7 @@ function currentPage() {
   return best;
 }
 function goToPage(i) {
+  if (!S.pages.length) return;
   i = clamp(i, 0, S.pages.length - 1);
   viewer.scrollTop += S.pages[i].el.getBoundingClientRect().top - viewer.getBoundingClientRect().top - 12;
 }
@@ -858,7 +859,7 @@ function updateTitle() {
   $('#file-name').title = S.fileName || '';
   $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
   $('#b-save').classList.toggle('dirty', !!S.dirty);
-  if (S.list?.length > 1) updateFileSwitcher();
+  if (S.list?.length) updateFileSwitcher();
   $('#b-save').title = S.dirty ? 'Save (Ctrl+S): this file has unsaved changes' : 'Save (Ctrl+S)';
 }
 const itemById = (id) => S.items.find((i) => i.id === id);
@@ -2049,7 +2050,16 @@ async function printDoc() {
 }
 
 /* ============================== opening UI ============================== */
+async function addDialog() {                  // the + after the tabs: open more files, keep these
+  if (!window.showOpenFilePicker) { addingFiles = true; $('#file-input').click(); return; }
+  try {
+    const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+    await addEntries(hs.map((h) => ({ handle: h, name: h.name })));
+  } catch (e) { if (e.name !== 'AbortError') console.error(e); }
+}
+let addingFiles = false;
 async function openDialog() {
+  addingFiles = false;
   if (window.showOpenFilePicker) {
     try {
       const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
@@ -2058,7 +2068,7 @@ async function openDialog() {
   }
   $('#file-input').click();
 }
-$('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openFiles(fs.map((f) => ({ file: f, name: f.name }))); };
+$('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) (addingFiles ? addEntries : openFiles)(fs.map((f) => ({ file: f, name: f.name }))); addingFiles = false; };
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
@@ -2294,13 +2304,16 @@ async function openFiles(entries) {          // a new list replaces the old one
   await openEntry(0);
 }
 async function addLaunchedFiles(handles) {    // files opened from Explorer
-  const entries = handles.map((h) => ({ handle: h, name: h.name }));
+  return addEntries(handles.map((h) => ({ handle: h, name: h.name })));
+}
+async function addEntries(entries) {          // add to this window's files (Explorer, the + tab)
+  if (!entries.length) return;
   if (!S.pdf) return openFiles(entries);
   // a file is already open: add the new files to this window's list (skipping ones already there)
   const fresh = [];
   for (const e of entries) {
     let dup = false;
-    for (const o of S.list) if (o.handle && (await o.handle.isSameEntry(e.handle).catch(() => false))) { dup = true; break; }
+    if (e.handle) for (const o of S.list) if (o.handle && (await o.handle.isSameEntry(e.handle).catch(() => false))) { dup = true; break; }
     if (!dup) fresh.push({ ...e, saved: false });
   }
   if (!S.list.length && S.pdf) S.list = [{ handle: S.fileHandle, name: S.fileName, saved: false }], S.listIdx = 0;
@@ -2318,14 +2331,22 @@ function nextFile(dir = 1) {
 }
 function updateFileSwitcher() {             // the file tabs
   const n = S.list.length, el = $('#tabs');
-  el.classList.toggle('on', n > 1);
-  if (n < 2) { el.innerHTML = ''; return; }
-  el.innerHTML = S.list.map((e, i) => {
+  el.classList.toggle('on', !!S.pdf && n > 0);
+  if (!S.pdf || !n) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div id="tablist">' + S.list.map((e, i) => {
     const cur = i === S.listIdx, mark = cur && S.dirty ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
-    return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}<span class="nm">${esc(e.name)}</span>` +
+    const base = e.name.replace(/\.pdf$/i, ''), cut = Math.max(0, base.length - 7);   // shorten in the middle: the end of a name tells files apart
+    return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}` +
+           `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
            `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)">×</button></div>`;
-  }).join('') + `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>`;
-  el.querySelector('.tab.cur')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }).join('') + '</div>' + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)">+</button>` +
+    (n > 1 ? `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>` : '');
+  const cur = el.querySelector('.tab.cur'), list = $('#tablist');
+  if (cur) {                                   // keep the current tab in view (without scrolling the page)
+    const l = cur.offsetLeft - list.offsetLeft;
+    if (l < list.scrollLeft) list.scrollLeft = l - 20;
+    else if (l + cur.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = l + cur.offsetWidth - list.clientWidth + 20;
+  }
 }
 async function closeListFile(i) {
   const e = S.list[i];
@@ -2334,6 +2355,7 @@ async function closeListFile(i) {
     if (S.dirty && !confirm(`Close ${e.name} without saving your changes?`)) return;
     S.dirty = false;
     S.list.splice(i, 1);
+    if (!S.list.length) { closeDocument(); return; }
     S.listIdx = -1;
     await openEntry(Math.min(i, S.list.length - 1));
   } else {
@@ -2342,12 +2364,34 @@ async function closeListFile(i) {
     updateFileSwitcher();
   }
 }
+function closeDocument() {                    // the last tab was closed: back to the start screen
+  ++S.docToken;
+  if (S.editor) commitEditor();
+  thumbObserver?.disconnect(); thumbQueue.clear(); thumbsEl.innerHTML = '';
+  if (S.pdf) closeDoc(S.pdf);
+  Object.assign(S, { pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], undo: [], redo: [],
+                     dirty: false, selected: new Set(), list: [], listIdx: -1 });
+  pagesEl.innerHTML = '';
+  document.body.classList.remove('thumbs-on');
+  $('#pagenav').classList.remove('on');
+  $('#empty').style.display = '';
+  showSplash();
+  updateTitle(); updateButtons(); updateFileSwitcher();
+  status('Ready.');
+}
 $('#tabs').addEventListener('click', (e) => {
+  if (e.target.closest('#tab-add')) { addDialog(); return; }
   const x = e.target.closest('[data-close]');
   if (x) { closeListFile(+x.dataset.close); return; }
   const t = e.target.closest('.tab');
   if (t && +t.dataset.i !== S.listIdx) openEntry(+t.dataset.i);
 });
+$('#tabs').addEventListener('wheel', (e) => {     // the mouse wheel scrolls the tabs sideways
+  const list = e.target.closest('#tablist');
+  if (!list || list.scrollWidth <= list.clientWidth || e.ctrlKey) return;
+  e.preventDefault();
+  list.scrollLeft += e.deltaY || e.deltaX;
+}, { passive: false });
 $('#tabs').addEventListener('auxclick', (e) => { const t = e.target.closest('.tab'); if (t && e.button === 1) { e.preventDefault(); closeListFile(+t.dataset.i); } });
 $('#tabs').addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // no autoscroll on middle-click
 function markListSaved() {                  // called after a save: tick it off, follow a Save as
