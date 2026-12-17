@@ -18,7 +18,7 @@ const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES b
 const SHAPES = [
   ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
   ['underline', 'Underline', 'U'], ['strike', 'Strikethrough', 'K'], ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
-  ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
+  ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'], ['stamp', 'COPY stamp', 'C'],
 ];
 const KEYED_TOOLS = [...TOOLS, ...SHAPES].filter((t) => t[2]);
 const TOOL_TIPS = {
@@ -34,22 +34,23 @@ const TOOL_TIPS = {
   pen: 'Freehand pen: draw with the mouse',
   check: 'Tick: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
   marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
+  stamp: 'COPY stamp: click to place (or drag to size it). Double-click a stamp to change its wording, e.g. PAID or RECEIVED',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
   whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it)',
   redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
 };
 const DEFAULT_COLORS = {
   text: '#000000', highlight: '#ffeb3b', rect: '#e53935', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
-  underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935',
+  underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935', stamp: '#d32f2f',
   signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000',
 };
 const SWATCHES = ['#000000', '#e53935', '#1e88e5', '#43a047', '#ffeb3b', '#ff9800', '#ec407a', '#8e24aa', '#ffffff'];
 const BOX_KINDS = new Set(['rect', 'ellipse', 'highlight', 'whiteout', 'redact']);
 const LINE_KINDS = new Set(['line', 'arrow', 'underline', 'strike']);
-const STAMP_KINDS = new Set(['check', 'cross', 'marker']);              // click to place, keep square
+const STAMP_KINDS = new Set(['check', 'cross', 'marker', 'stamp']);     // click to place, keep proportions
 const SQUARE_KINDS = new Set(['signature', ...STAMP_KINDS]);            // resize keeps proportions
 const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen']);
-const STAMP_SIZE = { check: 16, cross: 16, marker: 18 };
+const STAMP_SIZE = { check: 16, cross: 16, marker: 18, stamp: 26 };     // height in points
 const BASE_MAX_PIXELS = 8e6;     // full-page canvas cap; above this, a sharp "detail" canvas covers the visible part
 const MAX_SCALE = 16;
 const FONT_CSS = 'Helvetica, Arial, sans-serif';
@@ -236,6 +237,85 @@ const markerFont = (it) => it.h * (it.n >= 100 ? 0.4 : it.n >= 10 ? 0.5 : 0.6);
 function contrastOn(hex) {
   const [r, g, b] = hexRgb(hex);
   return 0.299 * r + 0.587 * g + 0.114 * b > 0.6 ? '#000000' : '#ffffff';
+}
+// Text stamp (COPY, PAID…): bold capitals in a rounded border. Width follows the wording.
+const STAMP_PAD = 0.34, STAMP_FS = 0.56;
+const stampLabel = (it) => it.label || 'COPY';
+function stampUnits(label) { measureCtx.font = 'bold 100px Helvetica, Arial, sans-serif'; return measureCtx.measureText(label).width / 100; }
+const stampAspect = (label) => stampUnits(label) * STAMP_FS + 2 * STAMP_PAD;
+const stampKindAspect = (kind) => (kind === 'stamp' ? stampAspect('COPY') : 1);
+function roundRectPath(x, y, w, h, r) {        // [svg path, list of pdf-lib ops builder]
+  return `M${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h - r}Q${x + w} ${y + h} ${x + w - r} ${y + h}H${x + r}Q${x} ${y + h} ${x} ${y + h - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`;
+}
+// ---- stamp box: wording, and which pages get a copy ----
+const STAMP_SCOPE_KEY = 'quickpdf.stampScope.v1';
+function parsePages(txt, n) {                 // "1-3, 5" -> Set of page indexes, or an error message
+  const out = new Set();
+  for (const part of txt.split(/[,;\s]+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) return `"${part}" isn't a page number or range like 2-4`;
+    let a = +m[1], b = m[2] ? +m[2] : a;
+    if (a > b) [a, b] = [b, a];
+    if (a < 1 || b > n) return `This file has pages 1 to ${n}`;
+    for (let i = a; i <= b; i++) out.add(i - 1);
+  }
+  return out.size ? out : 'Type the pages, e.g. 1-3, 5';
+}
+function stampGroup(it) { return it.group ? S.items.filter((i) => i.kind === 'stamp' && i.group === it.group) : [it]; }
+function stampDialog(it, isNew) {
+  const dlg = $('#dlg-stamp'), n = S.pages.length, group = stampGroup(it);
+  const onPages = [...new Set(group.map((i) => i.page))].sort((a, b) => a - b);
+  let scope = 'this', list = '';
+  if (isNew) {
+    try { ({ scope = 'this', list = '' } = JSON.parse(localStorage.getItem(STAMP_SCOPE_KEY)) || {}); } catch (e) { /* ignore */ }
+  } else if (onPages.length === n && n > 1) scope = 'all';
+  else if (onPages.length > 1) { scope = 'some'; list = onPages.map((p) => p + 1).join(', '); }
+  $('#st-label').value = stampLabel(it);
+  $('#st-pages').style.display = n > 1 ? '' : 'none';
+  $('#st-count').textContent = `(${n})`;
+  $('#st-list').value = list;
+  dlg.querySelector(`input[name="st-scope"][value="${scope}"]`).checked = true;
+  $('#st-err').textContent = '';
+  dlg.dataset.isNew = isNew ? '1' : '';
+  stampDialog.it = it;
+  dlg.showModal();
+  if (isNew && n > 1) dlg.querySelector('input[name="st-scope"]:checked').focus(); else $('#st-label').select();
+}
+$('#st-list').addEventListener('focus', () => { $('#dlg-stamp input[value="some"]').checked = true; });
+$('#dlg-stamp .st-quick').onclick = (e) => { const b = e.target.closest('[data-w]'); if (b) { $('#st-label').value = b.dataset.w; $('#st-label').focus(); } };
+$('#st-cancel').onclick = () => $('#dlg-stamp').close();
+$('#stamp-form').addEventListener('submit', (e) => {
+  const it = stampDialog.it, dlg = $('#dlg-stamp'), n = S.pages.length;
+  const label = $('#st-label').value.trim().toUpperCase().slice(0, 30) || 'COPY';
+  const scope = dlg.querySelector('input[name="st-scope"]:checked')?.value || 'this';
+  let pages = new Set([it.page]);
+  if (n > 1 && scope === 'all') pages = new Set(S.pages.map((p) => p.index));
+  if (n > 1 && scope === 'some') {
+    const r = parsePages($('#st-list').value, n);
+    if (typeof r === 'string') { e.preventDefault(); $('#st-err').textContent = r; $('#st-list').focus(); return; }
+    pages = r;
+  }
+  if (dlg.dataset.isNew) try { localStorage.setItem(STAMP_SCOPE_KEY, JSON.stringify({ scope, list: $('#st-list').value })); } catch (err) { /* ignore */ }
+  applyStamp(it, label, pages, !dlg.dataset.isNew);
+});
+function applyStamp(it, label, pages, takeSnapshot) {
+  if (takeSnapshot) snapshot();               // a new stamp: undo already removes it and its copies in one go
+  const group = stampGroup(it);
+  it.group ||= 'st' + it.id;
+  const cx = it.x + it.w / 2;
+  it.label = label; it.w = it.h * stampAspect(label); it.x = cx - it.w / 2;
+  for (const g of group) if (g !== it) { const c = g.x + g.w / 2; Object.assign(g, { label, group: it.group, w: it.w, h: it.h }); g.x = c - g.w / 2; }
+  const have = new Map(group.map((g) => [g.page, g]));
+  for (const p of pages) {
+    if (have.has(p)) continue;
+    const pg = S.pages[p];
+    const x = clamp(it.x, 0, Math.max(0, pg.w - it.w)), y = clamp(it.y, 0, Math.max(0, pg.h - it.h));   // same spot, kept on the page
+    S.items.push({ ...it, id: S.nextId++, page: p, x, y });
+  }
+  const drop = new Set(group.filter((g) => !pages.has(g.page)).map((g) => g.id));
+  if (drop.size) { S.items = S.items.filter((i) => !drop.has(i.id)); drop.forEach((id) => S.selected.delete(id)); }
+  changed();
+  if (pages.size > 1) status(`Stamp "${label}" is on ${pages.size} pages. Double-click any of them to change the wording or pages.`, 6000);
 }
 const nextMarkerNumber = () => S.items.reduce((m, i) => (i.kind === 'marker' ? Math.max(m, i.n) : m), 0) + 1;
 // Thin out freehand points (Douglas-Peucker), so drawings stay light.
@@ -784,6 +864,12 @@ function itemSvg(it, z, inline = false) {
       return `<circle cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}" r="${it.w / 2}" fill="${c}"/>` +
              `<text x="${it.x + it.w / 2}" y="${it.y + it.h / 2 + fs * 0.36}" font-family="${FONT_CSS}" font-weight="bold" font-size="${fs}" text-anchor="middle" fill="${contrastOn(it.color)}">${esc(it.n)}</text>`;
     }
+    case 'stamp': {
+      const bw = it.h * 0.08, label = stampLabel(it), fs = it.h * STAMP_FS, pad = it.h * STAMP_PAD;
+      return `<path d="${roundRectPath(it.x + bw / 2, it.y + bw / 2, it.w - bw, it.h - bw, it.h * 0.14)}" fill="none" stroke="${c}" stroke-width="${bw}"/>` +
+             `<text x="${it.x + it.w / 2}" y="${it.y + it.h / 2 + fs * 0.36}" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="${fs}" text-anchor="middle" ` +
+             `textLength="${Math.max(1, it.w - 2 * pad)}" lengthAdjust="spacingAndGlyphs" fill="${c}">${esc(label)}</text>`;
+    }
     case 'signature':
       if (it.img) return `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="none"/>`;
       return `<path d="${sigPath(it.strokes, it.x, it.y, it.w, it.h)}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -1057,8 +1143,8 @@ viewer.addEventListener('pointermove', (e) => {
     if (Math.hypot(x - last[0], y - last[1]) >= 1 / S.zoom) { pts.push([x, y]); renderAnnots(pg.index); }
   } else if (d.type === 'stamp') {
     d.cx = x; d.cy = y;
-    const s = Math.max(Math.abs(x - d.x), Math.abs(y - d.y));
-    pg.preview = s > 4 / S.zoom ? `<rect x="${x < d.x ? d.x - s : d.x}" y="${y < d.y ? d.y - s : d.y}" width="${s}" height="${s}" fill="none" stroke="#1e88e5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>` : '';
+    const a = stampKindAspect(d.kind), s = Math.max(Math.abs(x - d.x) / a, Math.abs(y - d.y)), w = s * a;
+    pg.preview = s > 4 / S.zoom ? `<rect x="${x < d.x ? d.x - w : d.x}" y="${y < d.y ? d.y - s : d.y}" width="${w}" height="${s}" fill="none" stroke="#1e88e5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>` : '';
     renderAnnots(pg.index);
   } else if (d.type === 'draw') {
     if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'ellipse'));
@@ -1102,14 +1188,17 @@ viewer.addEventListener('pointerup', (e) => {
   } else if (d.type === 'stamp') {
     const pg = d.pg;
     pg.preview = '';
-    let s = Math.max(Math.abs(d.cx - d.x), Math.abs(d.cy - d.y)), x, y;
-    if (s < 6 / S.zoom) { s = STAMP_SIZE[d.kind]; x = d.x - s / 2; y = d.y - s / 2; }
-    else { x = d.cx < d.x ? d.x - s : d.x; y = d.cy < d.y ? d.y - s : d.y; }
+    const a = stampKindAspect(d.kind);
+    let s = Math.max(Math.abs(d.cx - d.x) / a, Math.abs(d.cy - d.y)), x, y;
+    if (s < 6 / S.zoom) { s = STAMP_SIZE[d.kind]; x = d.x - s * a / 2; y = d.y - s / 2; }
+    else { x = d.cx < d.x ? d.x - s * a : d.x; y = d.cy < d.y ? d.y - s : d.y; }
     snapshot();
-    const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s, h: s, color: S.colors[d.kind], width: 2 };
+    const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
     if (d.kind === 'marker') it.n = nextMarkerNumber();
+    if (d.kind === 'stamp') it.label = 'COPY';
     S.items.push(it);
     changed();
+    if (d.kind === 'stamp' && S.pages.length > 1) { S.drag = null; stampDialog(it, true); }
     updateGhost(pg, e);
   } else if (d.type === 'draw') {
     const it = d.it, tiny = 4 / S.zoom;
@@ -1159,6 +1248,8 @@ viewer.addEventListener('dblclick', (e) => {
     const v = prompt('Number for this marker:', it.n);
     const n = parseInt(v, 10);
     if (v !== null && n >= 0 && n !== it.n) { snapshot(); it.n = n; changed(); }
+  } else if (it && it.kind === 'stamp') {
+    stampDialog(it, false);
   }
 });
 
@@ -1181,8 +1272,8 @@ function updateGhost(pg, e) {
   if (lastGhostPage && lastGhostPage !== pg) { lastGhostPage.ghost = ''; renderAnnots(lastGhostPage.index); }
   lastGhostPage = pg;
   if (pg && STAMP_KINDS.has(S.tool)) {
-    const [x, y] = toPage(pg, e), s = STAMP_SIZE[S.tool];
-    const tmp = { kind: S.tool, x: x - s / 2, y: y - s / 2, w: s, h: s, color: S.colors[S.tool], n: nextMarkerNumber() };
+    const [x, y] = toPage(pg, e), s = STAMP_SIZE[S.tool], w = s * stampKindAspect(S.tool);
+    const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(), label: 'COPY' };
     pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
     renderAnnots(pg.index);
     return;
@@ -1700,6 +1791,19 @@ function itemOps(it, ctx) {
         P.setTextMatrix(1, 0, 0, -1, cx - tw / 2, cy + fs * 0.36), P.showText(ctx.bold.encodeText(label)), P.endText());
       break;
     }
+    case 'stamp': {
+      const bw = it.h * 0.08, x = it.x + bw / 2, y = it.y + bw / 2, w = it.w - bw, h = it.h - bw, rr = it.h * 0.14;
+      ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(bw), P.moveTo(x + rr, y), P.lineTo(x + w - rr, y),
+        P.appendQuadraticCurve(x + w, y, x + w, y + rr), P.lineTo(x + w, y + h - rr), P.appendQuadraticCurve(x + w, y + h, x + w - rr, y + h),
+        P.lineTo(x + rr, y + h), P.appendQuadraticCurve(x, y + h, x, y + h - rr), P.lineTo(x, y + rr), P.appendQuadraticCurve(x, y, x + rr, y),
+        P.closePath(), P.stroke());
+      const label = [...stampLabel(it)].filter((ch) => ctx.boldChars.has(ch.codePointAt(0))).join('') || 'COPY';
+      const target = Math.max(1, it.w - 2 * it.h * STAMP_PAD), w1 = ctx.bold.widthOfTextAtSize(label, 1);
+      const fs = it.h * STAMP_FS, squeeze = (target / (w1 * fs)) * 100;        // stretch to the box, like on screen
+      ops.push(P.setFillingRgbColor(r, g, b), P.beginText(), P.setFontAndSize(ctx.boldName(), fs), P.setCharacterSqueeze(squeeze),
+        P.setTextMatrix(1, 0, 0, -1, it.x + it.w / 2 - target / 2, it.y + it.h / 2 + fs * 0.36), P.showText(ctx.bold.encodeText(label)), P.endText());
+      break;
+    }
     case 'line': case 'underline': case 'strike': case 'arrow':
       ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width));
       poly([[it.x1, it.y1], [it.x2, it.y2]]);
@@ -1742,7 +1846,8 @@ async function buildPdf({ redacted = false } = {}) {
     throw e;
   }
   const font = await doc.embedFont(P.StandardFonts.Helvetica);
-  const bold = S.items.some((i) => i.kind === 'marker') ? await doc.embedFont(P.StandardFonts.HelveticaBold) : null;
+  const bold = S.items.some((i) => i.kind === 'marker' || i.kind === 'stamp') ? await doc.embedFont(P.StandardFonts.HelveticaBold) : null;
+  const boldChars = new Set(bold ? bold.getCharacterSet() : []);
   const charset = new Set(font.getCharacterSet());
   const redactPages = new Set(redacted ? S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact').map((i) => i.page) : []);
   const byPage = new Map();
@@ -1765,7 +1870,7 @@ async function buildPdf({ redacted = false } = {}) {
     let fontName = null, hl = null, boldName = null;
     const imgNames = {};
     const ctx = {
-      font, charset, bold,
+      font, charset, bold, boldChars,
       boldName: () => (boldName ||= page.node.newFontDictionary('QPHelvB', bold.ref)),
       imageName: (key) => (imgNames[key] ||= page.node.newXObject('QPImg', embedded[key].ref)),
       fontName: () => (fontName ||= page.node.newFontDictionary('QPHelv', font.ref)),
@@ -2150,6 +2255,7 @@ const SHAPE_ICONS = {
   bubble: ico('<path d="M5 5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-9l-4 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'),
   pen: ico('<path d="M3 17c3-6 5-9 7-8s-1 6 1 7 4-6 6-6 1 5 4 5"/>'),
   check: ico('<polyline points="4,12.5 9.5,18 20,6"/>'),
+  stamp: '<svg viewBox="0 0 24 24" width="20" height="20"><rect x="1.5" y="6" width="21" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><text x="12" y="14.6" text-anchor="middle" font-size="7.2" font-weight="bold" font-family="Arial" fill="currentColor">COPY</text></svg>',
   cross: ico('<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>'),
   marker: '<svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="9" fill="currentColor"/><text x="12" y="16.3" text-anchor="middle" font-size="12" font-weight="bold" font-family="Arial" fill="#23272e">1</text></svg>',
 };
@@ -2169,7 +2275,7 @@ function updateShapesButton(active) {
   if (!b) return;
   b.classList.toggle('on', active);
   b.querySelector('.ico').innerHTML = SHAPE_ICONS[S.lastShape].replace('width="20" height="20"', 'width="16" height="16"');
-  b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker…';
+  b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker, COPY stamp…';
   document.querySelectorAll('#shapes-menu [data-shape]').forEach((m) => m.classList.toggle('on', m.dataset.shape === S.tool));
 }
 function toggleShapesMenu() {
@@ -2189,7 +2295,7 @@ window.addEventListener('blur', closeShapesMenu);
 /* ============================== toolbar wiring ============================== */
 function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
-    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker">` +
+    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker, COPY stamp">` +
       `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
     : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
