@@ -238,13 +238,16 @@ dialog .row .grow { flex: 1; }
 #sn-colors, #sn-dcolors { display: flex; gap: 7px; align-items: center; }
 #dlg-stampnew .sn-inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 #dlg-stampnew .sn-inline .lbl { color: #555; }
-#dlg-stampnew .off { opacity: .45; pointer-events: none; }
+#dlg-stampnew .off, #sigs-size-row.off { opacity: .45; pointer-events: none; }
+.sig-size label { font-weight: 600; } .sig-size input[type=range] { width: 200px; }
+#stamp-menu .st-item .grip { flex: none; align-self: center; color: #6b7380; cursor: grab; font-size: 11px; letter-spacing: -2px; padding: 0 2px; user-select: none; }
+#stamp-menu .st-item.dragging { opacity: .35; }
 #sn-dcolors .same { padding: 1px 7px; font-size: 11.5px; }
 #sn-dcolors .same.on { outline: 2px solid #333; outline-offset: 1px; }
 #sn-dcolors .swatch.on { outline: 2px solid #333; outline-offset: 2px; }
 #sn-colors .swatch.on { outline: 2px solid #333; outline-offset: 2px; }
 #dlg-stampnew .sn-border { display: flex; gap: 14px; align-items: center; }
-#sn-preview { margin-top: 14px; min-height: 76px; display: flex; align-items: center; justify-content: center; background: #f4f5f7; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px; }
+#sn-preview { margin-top: 10px; min-height: 76px; max-height: 260px; overflow: auto; display: flex; align-items: center; justify-content: safe center; background: #f4f5f7; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px; }
 #sn-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 6px; }
 #sn-del { color: #c62828; }
 #dlg-stamp .st-lbl { display: flex; align-items: center; gap: 10px; font-weight: 600; }
@@ -409,6 +412,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <input type="file" id="sig-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden>
   </div>
   <canvas id="sig-pad" width="560" height="200"></canvas>
+  <div class="row sig-size"><label>Size on the page</label><input type="range" id="sig-size" min="40" max="320" step="2"><span id="sig-size-val" class="hint" style="margin:0"></span></div>
   <div class="row"><button id="sig-clear">Clear</button><span class="grow"></span>
     <button id="sig-cancel">Cancel</button><button class="primary" id="sig-ok">Save</button></div>
 </dialog>
@@ -417,6 +421,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <h2>My signatures</h2>
   <p style="color:#666;margin:0 0 8px">★ = favourite. Press <b>Space</b> in a document to place it.</p>
   <ul id="sig-list"></ul>
+  <div class="row sig-size" id="sigs-size-row"><label>Size on the page</label><input type="range" id="sigs-size" min="40" max="320" step="2"><span id="sigs-size-val" class="hint" style="margin:0"></span></div>
   <div class="row"><button id="sigs-new">New…</button><button id="sigs-rename">Rename…</button>
     <button id="sigs-delete">Delete</button><button id="sigs-fav">★ Make favourite</button>
     <span class="grow"></span><button class="primary" id="sigs-close">Close</button></div>
@@ -435,12 +440,14 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
           <select id="sn-linestyle"><option value="x">X ________</option><option value="plain">________</option><option value="dash">- - - - - - -</option></select></div>
         <div id="sn-withsig-row" class="sn-inline"><span class="lbl">On the line</span><select id="sn-sig"></select></div>
         <div id="sn-signote"></div></div>
+      <span></span><div id="sn-sigsize-row" class="sn-inline"><span class="lbl">Signature size</span><input type="range" id="sn-sigsize" min="50" max="300" step="5"><span id="sn-sigsize-val" class="lbl"></span></div>
       <span>Colour</span><div id="sn-colors"></div>
       <span>Lettering</span><div class="sn-inline"><select id="sn-letters"><option value="solid">Solid</option><option value="outline">Outline (hollow)</option></select></div>
       <span>Border</span><div class="sn-border"><label><input type="radio" name="sn-border" value="single"> Bold</label><label><input type="radio" name="sn-border" value="thin"> Thin</label><label><input type="radio" name="sn-border" value="double"> Double</label><label><input type="radio" name="sn-border" value="none"> None</label></div>
       <span>Corners</span><div class="sn-inline"><select id="sn-corners"><option value="round">Rounded</option><option value="square">Square</option></select></div>
     </div>
-    <div id="sn-preview"></div>
+    <div class="sn-grid" style="margin-top:9px"><span>Size</span><div class="sn-inline"><input type="range" id="sn-size" min="12" max="160" step="1"><span id="sn-size-val" class="lbl"></span></div></div>
+    <div id="sn-preview" title="Shown at true size, as it will print"></div>
     <div id="sn-err"></div>
     <div class="row"><button type="button" id="sn-del">Delete</button><span class="grow"></span><button type="button" id="sn-cancel">Cancel</button><button class="primary" id="sn-ok" value="ok">Save and use</button></div>
   </form>
