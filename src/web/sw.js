@@ -23,6 +23,11 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    // The app's settings file (which Edge reads for file opening etc.): always the latest when online,
+    // so Edge's update check never sees an old copy.
+    if (new URL(req.url).pathname.endsWith('manifest.webmanifest')) {
+      try { return await fetch(req, { cache: 'no-store' }); } catch (e) { return (await cache.match(req, { ignoreSearch: true })) || Response.error(); }
+    }
     const hit = req.mode === 'navigate' ? await cache.match('./') : await cache.match(req, { ignoreSearch: true });
     return hit || fetch(req);
   })());
