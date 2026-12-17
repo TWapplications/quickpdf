@@ -2247,7 +2247,7 @@ let libsReady = null;
 function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
   window.launchQueue.setConsumer(async (params) => {
-    const handle = params.files?.[0];
+    const handle = await claimLaunchFile(params.files || []);
     if (!handle) return;
     S.launching = true;
     hideSplash();
@@ -2258,6 +2258,24 @@ function listenForLaunchFiles() {
     } catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
     finally { S.launching = false; if (!S.pdf) showSplash(); }
   });
+}
+// Selecting several PDFs in Explorer and pressing Enter opens one QuickPDF window per file, but Edge
+// gives EVERY window the whole list. Each window claims the first file no other window has claimed yet
+// (a browser lock shared by all QuickPDF windows), so each file opens once. The claim is let go after a
+// while, so opening the same files again later works normally.
+async function claimLaunchFile(files) {
+  if (files.length <= 1 || !navigator.locks) return files[0] || null;
+  const batch = files.map((f) => f.name).join('|');
+  for (let i = 0; i < files.length; i++) {
+    const got = await new Promise((resolve) => {
+      navigator.locks.request(`quickpdf-launch:${batch}:${i}`, { ifAvailable: true }, (lock) => {
+        resolve(!!lock);
+        return lock ? sleep(20000) : null;           // keep the claim for 20 s
+      }).catch(() => resolve(false));
+    });
+    if (got) return files[i];
+  }
+  return files[0];                         // more windows than files: should not happen
 }
 function showSplash() { if (!S.pdf && !S.launching) $('#empty').classList.add('show'); }
 function hideSplash() { $('#empty').classList.remove('show'); }
@@ -2285,4 +2303,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, addFolder, loadFolders, save };
+window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, claimLaunchFile, addFolder, loadFolders, save };
