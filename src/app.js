@@ -2130,15 +2130,6 @@ const IS_WEB = location.protocol === 'https:' || location.hostname === 'localhos
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || '';
 
 async function setupInstalledApp() {
-  // Files opened from Explorer ("Open with QuickPDF", or as the default PDF app).
-  if ('launchQueue' in window) {
-    window.launchQueue.setConsumer(async (params) => {
-      const handle = params.files?.[0];
-      if (!handle) return;
-      try { await openFile(await handle.getFile(), handle); }
-      catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
-    });
-  }
   if (!IS_WEB || !('serviceWorker' in navigator)) return;
   let reg;
   try { reg = await navigator.serviceWorker.register('sw.js'); }
@@ -2169,15 +2160,42 @@ async function setupInstalledApp() {
 }
 
 /* ============================== start ============================== */
+// Files opened from Explorer ("Open with QuickPDF", or as the default PDF app). Listen straight away,
+// so the file is read while the PDF engine starts and the start card is never shown for it.
+let libsReady = null;
+function listenForLaunchFiles() {
+  if (!('launchQueue' in window)) return;
+  window.launchQueue.setConsumer(async (params) => {
+    const handle = params.files?.[0];
+    if (!handle) return;
+    S.launching = true;
+    hideSplash();
+    try {
+      const file = await handle.getFile();
+      await libsReady;
+      await openFile(file, handle);
+    } catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
+    finally { S.launching = false; if (!S.pdf) showSplash(); }
+  });
+}
+function showSplash() { if (!S.pdf && !S.launching) $('#empty').classList.add('show'); }
+function hideSplash() { $('#empty').classList.remove('show'); }
+
 (async function start() {
   buildToolbar();
   setTool('select');
   updateButtons();
   loadSigs();
   status('Loading…');
+  libsReady = loadLibraries();
+  libsReady.catch(() => {});
+  listenForLaunchFiles();
   try {
-    await loadLibraries();
+    await libsReady;
     status('Ready. Open a PDF (Ctrl+O) or drag one onto the window.');
+    // In the installed app a file may still be on its way from Windows: give it a moment before the start card.
+    const app = window.matchMedia?.('(display-mode: standalone)').matches;
+    setTimeout(showSplash, app ? 250 : 0);
     setupInstalledApp();
   } catch (e) {
     console.error(e);
