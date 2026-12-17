@@ -2051,7 +2051,7 @@ async function printDoc() {
 async function openDialog() {
   if (window.showOpenFilePicker) {
     try {
-      const hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
       return openFiles(hs.map((h) => ({ handle: h, name: h.name })));
     } catch (e) { if (e.name === 'AbortError') return; }
   }
