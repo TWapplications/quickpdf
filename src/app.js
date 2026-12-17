@@ -2363,9 +2363,12 @@ async function setupInstalledApp() {
     });
   });
   // Look for a new version now and then while the app stays open.
-  const check = () => reg.update().catch(() => {});
-  setInterval(check, 60 * 60 * 1000);
+  // (only a tiny file is fetched; the app itself downloads only when there really is a new version)
+  let lastCheck = Date.now();
+  const check = () => { if (Date.now() - lastCheck < 60 * 1000) return; lastCheck = Date.now(); reg.update().catch(() => {}); };
+  setInterval(check, 15 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  window.addEventListener('focus', check);          // clicking back into QuickPDF
 }
 
 /* ============================== start ============================== */
