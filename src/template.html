@@ -143,6 +143,14 @@ body.tool-draw .page { cursor: crosshair; }
 #stamp-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 3px; width: 244px; max-height: 75vh; overflow-y: auto; padding: 6px;
               background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
 #stamp-menu.open { display: flex; }
+#ctx-menu { position: fixed; z-index: 80; display: none; flex-direction: column; min-width: 210px; padding: 5px;
+            background: #23272e; border: 1px solid #454c58; border-radius: 9px; box-shadow: 0 8px 28px #0009; }
+#ctx-menu.open { display: flex; }
+#ctx-menu button { display: flex; align-items: center; background: transparent; color: var(--bar-fg); border: 0; border-radius: 5px; padding: 6px 10px; cursor: pointer; font: inherit; text-align: left; }
+#ctx-menu button:hover { background: #3a404a; }
+#ctx-menu button .k { margin-left: auto; padding-left: 18px; color: var(--bar-dim); font-size: 11.5px; }
+#ctx-menu button.danger:hover { background: #7f1d1d; }
+#ctx-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #stamp-menu button { display: flex; align-items: center; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer; font: inherit; text-align: left; }
 #stamp-menu button:hover { background: #3a404a; }
 #stamp-menu button.on { background: #2f3d55; outline: 1px solid var(--accent); }
@@ -224,8 +232,15 @@ dialog h2 { margin: 0 0 10px; font-size: 17px; }
 dialog .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
 dialog .row .grow { flex: 1; }
 #dlg-stamp { width: 400px; }
-#dlg-stampnew { width: 470px; }
-#dlg-stampnew .sn-grid { display: grid; grid-template-columns: 92px 1fr; gap: 9px 10px; align-items: center; }
+#dlg-stampnew { width: min(900px, 96vw); max-height: 94vh; }
+#dlg-stampnew .sn-body { display: flex; gap: 22px; align-items: flex-start; }
+#dlg-stampnew .sn-opts { flex: 1; min-width: 0; }
+#dlg-stampnew .sn-side { flex: none; width: 360px; position: sticky; top: 0; }
+#dlg-stampnew .sn-sec { font-weight: 700; color: #1e3a8a; margin: 12px 0 7px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+#dlg-stampnew .sn-sec:first-child { margin-top: 0; }
+#dlg-stampnew .sn-sec .lbl { text-transform: none; letter-spacing: 0; font-weight: 400; color: #777; }
+#dlg-stampnew input[type=range] { width: 170px; }
+#dlg-stampnew .sn-grid { display: grid; grid-template-columns: 104px 1fr; gap: 9px 10px; align-items: center; }
 #dlg-stampnew .sn-grid > span { font-weight: 600; }
 #dlg-stampnew input[type=text], #dlg-stampnew select { font: inherit; padding: 5px 8px; border: 1px solid #ccd3de; border-radius: 6px; min-width: 0; }
 #sn-main { font-weight: 700 !important; letter-spacing: .04em; text-transform: uppercase; }
@@ -247,7 +262,7 @@ dialog .row .grow { flex: 1; }
 #sn-dcolors .swatch.on { outline: 2px solid #333; outline-offset: 2px; }
 #sn-colors .swatch.on { outline: 2px solid #333; outline-offset: 2px; }
 #dlg-stampnew .sn-border { display: flex; gap: 14px; align-items: center; }
-#sn-preview { margin-top: 10px; min-height: 76px; max-height: 260px; overflow: auto; display: flex; align-items: center; justify-content: safe center; background: #f4f5f7; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px; }
+#sn-preview { min-height: 160px; max-height: 360px; overflow: auto; display: flex; align-items: center; justify-content: safe center; background: #f4f5f7; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px; }
 #sn-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 6px; }
 #sn-del { color: #c62828; }
 #dlg-stamp .st-lbl { display: flex; align-items: center; gap: 10px; font-weight: 600; }
@@ -430,24 +445,39 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <dialog id="dlg-stampnew">
   <form method="dialog" id="stamp-new-form">
     <h2 id="sn-title">New stamp</h2>
+    <div class="sn-body"><div class="sn-opts">
+    <div class="sn-sec">Words</div>
     <div class="sn-grid">
       <span>Wording</span><input type="text" id="sn-main" maxlength="30" autocomplete="off" spellcheck="false" placeholder="e.g. RECEIVED">
       <span>Date line</span><select id="sn-date"></select>
       <span></span><div id="sn-date-opts" class="sn-inline"><label><input type="checkbox" id="sn-bigdate"> Big date</label><span class="lbl">Date colour</span><div id="sn-dcolors"></div></div>
       <span>Extra line</span><input type="text" id="sn-extra" maxlength="40" autocomplete="off" spellcheck="false" placeholder="optional, e.g. ACCOUNTS PAYABLE">
-      <span>Signature</span><div class="sn-checks">
-        <div class="sn-inline"><label><input type="checkbox" id="sn-sigline"> Signature line</label>
-          <select id="sn-linestyle"><option value="x">X ________</option><option value="plain">________</option><option value="dash">- - - - - - -</option></select></div>
-        <div id="sn-withsig-row" class="sn-inline"><span class="lbl">On the line</span><select id="sn-sig"></select></div>
-        <div id="sn-signote"></div></div>
-      <span></span><div id="sn-sigsize-row" class="sn-inline"><span class="lbl">Signature size</span><input type="range" id="sn-sigsize" min="50" max="300" step="5"><span id="sn-sigsize-val" class="lbl"></span></div>
-      <span>Colour</span><div id="sn-colors"></div>
-      <span>Lettering</span><div class="sn-inline"><select id="sn-letters"><option value="solid">Solid</option><option value="outline">Outline (hollow)</option></select></div>
-      <span>Border</span><div class="sn-border"><label><input type="radio" name="sn-border" value="single"> Bold</label><label><input type="radio" name="sn-border" value="thin"> Thin</label><label><input type="radio" name="sn-border" value="double"> Double</label><label><input type="radio" name="sn-border" value="none"> None</label></div>
-      <span>Corners</span><div class="sn-inline"><select id="sn-corners"><option value="round">Rounded</option><option value="square">Square</option></select></div>
     </div>
-    <div class="sn-grid" style="margin-top:9px"><span>Size</span><div class="sn-inline"><input type="range" id="sn-size" min="12" max="160" step="1"><span id="sn-size-val" class="lbl"></span></div></div>
-    <div id="sn-preview" title="Shown at true size, as it will print"></div>
+    <div class="sn-sec">Signature</div>
+    <div class="sn-grid">
+      <span>Line</span><div class="sn-inline"><label><input type="checkbox" id="sn-sigline"> Signature line</label>
+          <select id="sn-linestyle"><option value="x">X ________</option><option value="plain">________</option><option value="dash">- - - - - - -</option></select></div>
+      <span>On the line</span><div id="sn-withsig-row" class="sn-inline"><select id="sn-sig"></select></div>
+      <span></span><div id="sn-signote"></div>
+      <span>Size</span><div id="sn-sigsize-row" class="sn-inline"><input type="range" id="sn-sigsize" min="50" max="300" step="5"><span id="sn-sigsize-val" class="lbl"></span></div>
+    </div>
+    <div class="sn-sec">Look</div>
+    <div class="sn-grid">
+      <span>Colour</span><div id="sn-colors"></div>
+      <span>Font</span><div class="sn-inline"><select id="sn-font"><option value="sans">Plain (Helvetica)</option><option value="serif">Classic (Times)</option><option value="mono">Typewriter (Courier)</option></select>
+        <select id="sn-letters"><option value="solid">Solid letters</option><option value="outline">Outline (hollow)</option></select></div>
+      <span>Letter spacing</span><div class="sn-inline"><input type="range" id="sn-spacing" min="0" max="60" step="2"><span id="sn-spacing-val" class="lbl"></span></div>
+      <span>Border</span><div class="sn-border"><label><input type="radio" name="sn-border" value="single"> Bold</label><label><input type="radio" name="sn-border" value="thin"> Thin</label><label><input type="radio" name="sn-border" value="double"> Double</label><label><input type="radio" name="sn-border" value="none"> None</label>
+        <select id="sn-corners"><option value="round">Rounded</option><option value="square">Square</option></select></div>
+      <span>Ink</span><div class="sn-inline"><input type="range" id="sn-ink" min="40" max="100" step="5"><span id="sn-ink-val" class="lbl"></span></div>
+      <span>Angle</span><div class="sn-inline"><input type="range" id="sn-rot" min="-45" max="45" step="1"><span id="sn-rot-val" class="lbl"></span></div>
+      <span>Random tilt</span><div class="sn-inline"><select id="sn-tilt"><option value="0">None</option><option value="1">A little (±1°)</option><option value="2">Some (±2°)</option><option value="4">Lots (±4°)</option><option value="8">Wild (±8°)</option></select><span class="lbl">so each stamp looks hand-pressed</span></div>
+    </div>
+    </div><div class="sn-side">
+      <div class="sn-sec">Preview <span class="lbl">(true size)</span></div>
+      <div id="sn-preview" title="Shown at true size, as it will print"></div>
+      <div class="sn-inline" style="margin-top:10px"><span class="lbl" style="font-weight:600;color:#222">Size</span><input type="range" id="sn-size" min="12" max="160" step="1"><span id="sn-size-val" class="lbl"></span></div>
+    </div></div>
     <div id="sn-err"></div>
     <div class="row"><button type="button" id="sn-del">Delete</button><span class="grow"></span><button type="button" id="sn-cancel">Cancel</button><button class="primary" id="sn-ok" value="ok">Save and use</button></div>
   </form>
@@ -522,6 +552,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="shapes-menu" role="menu"></div>
 <div id="sig-menu" role="menu"></div>
 <div id="stamp-menu" role="menu"></div>
+<div id="ctx-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 

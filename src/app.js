@@ -50,6 +50,12 @@ const BOX_KINDS = new Set(['rect', 'ellipse', 'highlight', 'whiteout', 'redact']
 const LINE_KINDS = new Set(['line', 'arrow', 'underline', 'strike']);
 const STAMP_KINDS = new Set(['check', 'cross', 'marker', 'stamp']);     // click to place, keep proportions
 const SQUARE_KINDS = new Set(['signature', ...STAMP_KINDS]);            // resize keeps proportions
+const ROT_KINDS = SQUARE_KINDS;                                          // these can be turned (it.rot, degrees clockwise)
+// turn a point around an item's centre (sign -1 undoes the item's turn)
+function rotPt(it, x, y, sign = 1) {
+  const a = (sign * (it.rot || 0) * Math.PI) / 180, cx = it.x + it.w / 2, cy = it.y + it.h / 2, c = Math.cos(a), s = Math.sin(a);
+  return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
+}
 const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen']);
 const STAMP_SIZE = { check: 16, cross: 16, marker: 18, stamp: 26 };     // height in points
 const BASE_MAX_PIXELS = 8e6;     // full-page canvas cap; above this, a sharp "detail" canvas covers the visible part
@@ -251,18 +257,26 @@ const STAMP_SIZES = [['Small', 24], ['Medium', 36], ['Large', 52], ['Extra large
 const STAMP_SIZE_KEY = 'quickpdf.stampSize.v1';
 const ST = { padY: 0.393, padX: 0.607, sub: 0.5, gap: 0.3, sigH: 1.25, sigMinW: 6 };
 const STAMP_H1 = 2 * ST.padY + 1;                // height of a one-line stamp, in units
+const stampPads = (it) => (it.dbl ? [ST.padX + 0.22, ST.padY + 0.12] : [ST.padX, ST.padY]);   // a double border needs more room
 function stampDefaultH() { const v = +localStorage.getItem(STAMP_SIZE_KEY); return v >= 8 && v <= 200 ? v : 36; }
 function setStampDefaultH(h) { try { localStorage.setItem(STAMP_SIZE_KEY, String(h)); } catch (e) { /* ignore */ } }
 const stampLabel = (it) => stampLines(it)[0];
 const stampLines = (it) => (it.lines?.length ? it.lines : [it.label || 'COPY']);
-function stampUnits(label) { measureCtx.font = 'bold 100px Helvetica, Arial, sans-serif'; return measureCtx.measureText(label).width / 100; }
+const STAMP_FONTS = { sans: ['Helvetica, Arial, sans-serif', 'Helvetica-Bold'], serif: ["'Times New Roman', Times, 'Liberation Serif', serif", 'Times-Bold'],
+                      mono: ["'Courier New', Courier, 'Liberation Mono', monospace", 'Courier-Bold'] };
+const stampFontCss = (it) => (STAMP_FONTS[it?.font] || STAMP_FONTS.sans)[0];
+function stampUnits(label, it = null, ls = 0) {
+  measureCtx.font = `bold 100px ${stampFontCss(it)}`;
+  return measureCtx.measureText(label).width / 100 + ls * Math.max(0, [...label].length - 1);
+}
 const stampLineF = (it, i) => (i === 0 ? 1 : i === it.dateLine && it.bigDate ? 0.75 : ST.sub);
 function stampLayout(it) {
   const lines = stampLines(it);
-  let h = ST.padY + 1, w = stampUnits(lines[0]);
-  lines.slice(1).forEach((t, j) => { const f = stampLineF(it, j + 1); h += ST.gap + f; w = Math.max(w, stampUnits(t) * f); });
+  const [px, py] = stampPads(it);
+  let h = py + 1, w = stampUnits(lines[0], it, it.spacing || 0);
+  lines.slice(1).forEach((t, j) => { const f = stampLineF(it, j + 1); h += ST.gap + f; w = Math.max(w, stampUnits(t, it) * f); });
   if (it.sigLine) { w = Math.max(w, ST.sigMinW); h += ST.gap + sigRowH(it, w); }
-  return { wu: w + 2 * ST.padX, hu: h + ST.padY };
+  return { wu: w + 2 * px, hu: h + py };
 }
 // Height of the signature row (units). The box width follows the wording, so a bigger signature
 // only gets taller while it still fits across the stamp; with no signature it is space to sign by hand.
@@ -270,7 +284,7 @@ function sigRowH(it, innerW) {
   const want = ST.sigH * (it.sigScale || 1);
   if (!(it.img || it.sigStrokes)) return want;
   const xMark = !it.lineStyle || it.lineStyle === 'x';
-  const avail = (innerW - (xMark ? stampUnits('X') * ST.sub + 0.12 : 0)) * 0.94;
+  const avail = (innerW - (xMark ? stampUnits('X', it) * ST.sub + 0.12 : 0)) * 0.94;
   return Math.max(ST.sigH, Math.min(want + 0.1, avail / (it.sigAspect || 3)) - 0.1);
 }
 const stampAspect = (it) => { const l = stampLayout(it); return l.wu / l.hu; };
@@ -286,21 +300,22 @@ function stampParts(it) {
     borders.push({ x: it.x + g, y: it.y + g, w: it.w - 2 * g, h: it.h - 2 * g, r: Math.max(0, rr - g * 0.7), sw: t });
   } else if (it.border !== 'none') borders.push({ x: it.x + bw / 2, y: it.y + bw / 2, w: it.w - bw, h: it.h - bw, r: rr, sw: bw });
   const cx = it.x + it.w / 2, texts = [];
-  let cur = it.y + ST.padY * u;
+  const [px, py] = stampPads(it);
+  let cur = it.y + py * u;
   lines.forEach((t, i) => {
     const f = stampLineF(it, i) * u;
     if (i) cur += ST.gap * u;
-    const w = Math.max(f * 0.2, stampUnits(t) * f * sx);
-    texts.push({ t, f, x: cx - w / 2, y: cur + 0.86 * f, w, color: i === it.dateLine ? it.dateColor : null, outline: i === 0 && it.outline });
+    const ls = i === 0 ? it.spacing || 0 : 0, w = Math.max(f * 0.2, stampUnits(t, it, ls) * f * sx);
+    texts.push({ t, f, x: cx - w / 2, y: cur + 0.86 * f, w, ls, color: i === it.dateLine ? it.dateColor : null, outline: i === 0 && it.outline });
     cur += f;
   });
   let rule = null, sig = null;
   if (it.sigLine) {
     cur += ST.gap * u;
-    const rowH = sigRowH(it, L.wu - 2 * ST.padX), f = ST.sub * u, x0 = it.x + ST.padX * u * sx, x2 = it.x + it.w - ST.padX * u * sx, base = cur + rowH * u - 0.05 * u;
+    const rowH = sigRowH(it, L.wu - 2 * px), f = ST.sub * u, x0 = it.x + px * u * sx, x2 = it.x + it.w - px * u * sx, base = cur + rowH * u - 0.05 * u;
     const xMark = !it.lineStyle || it.lineStyle === 'x';
-    if (xMark) texts.push({ t: 'X', f, x: x0, y: base, w: stampUnits('X') * f });
-    const x1 = xMark ? x0 + stampUnits('X') * f + 0.12 * u : x0;
+    if (xMark) texts.push({ t: 'X', f, x: x0, y: base, w: stampUnits('X', it) * f });
+    const x1 = xMark ? x0 + stampUnits('X', it) * f + 0.12 * u : x0;
     rule = { x1, x2, y: base, sw: STAMP_H1 * u * 0.036, dash: it.lineStyle === 'dash' ? [0.32 * u, 0.2 * u] : null };
     if (it.img || it.sigStrokes) {                // the signature sits on the line, dipping just below it
       const hMax = (rowH + 0.1) * u, wMax = (x2 - x1) * 0.94, a = it.sigAspect || 3;
@@ -352,6 +367,11 @@ function stampFromDesign(d, withSigData = true) {
   if (d.sigLine && d.lineStyle && d.lineStyle !== 'x') out.lineStyle = d.lineStyle;
   if (d.sigLine && d.sigScale && d.sigScale !== 1) out.sigScale = d.sigScale;
   if (d.id) out.design = d.id;
+  if (d.font && d.font !== 'sans') out.font = d.font;
+  if (d.spacing) out.spacing = d.spacing;
+  if (d.ink && d.ink < 1) out.ink = d.ink;
+  const rot = (d.rot || 0) + (d.tilt ? stampTilt * d.tilt : 0);      // a slightly different tilt each time, like a hand stamp
+  if (rot) out.rot = +rot.toFixed(1);
   const sig = d.sigLine && d.withSig && withSigData ? (sigById(d.sigId) || sigById(S.sigs.fav) || S.sigs.items[0]) : null;
   if (sig) {
     out.sigAspect = sig.aspect; out.sigColor = S.colors.signature;
@@ -359,6 +379,7 @@ function stampFromDesign(d, withSigData = true) {
   }
   return out;
 }
+let stampTilt = Math.random() * 2 - 1;                // -1..1, picked again after each stamp
 const designName = (d) => [d.main, d.date && 'date', d.extra && d.extra.toLowerCase(), d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
 const designH = (d) => d.h || stampHFor(stampFromDesign(d, false), stampDefaultH());   // each stamp has its own height (points)
 const stampSizeFor = (kind) => (kind === 'stamp' ? designH(curStamp()) : STAMP_SIZE[kind]);
@@ -992,7 +1013,10 @@ $('#nav-input').addEventListener('blur', () => { navCur = -1; updatePageLabel();
 
 /* ============================== drawing annotations (SVG) ============================== */
 function itemSvg(it, z, inline = false) {
+  if (it.rot && ROT_KINDS.has(it.kind))
+    return `<g transform="rotate(${it.rot} ${it.x + it.w / 2} ${it.y + it.h / 2})">${itemSvg({ ...it, rot: 0 }, z, inline)}</g>`;
   const editing = S.editor && S.editor.item && S.editor.item.id === it.id;
+  if (editing && it.cover) return `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${it.cover.c}"/>`;
   if (editing && it.kind !== 'bubble') return '';
   const k = it.kind, c = esc(it.color);
   switch (k) {
@@ -1036,13 +1060,13 @@ function itemSvg(it, z, inline = false) {
     case 'stamp': {
       const P_ = stampParts(it);
       let out = P_.borders.map((r) => `<path d="${roundRectPath(r.x, r.y, r.w, r.h, r.r)}" fill="none" stroke="${c}" stroke-width="${r.sw}"/>`).join('');
-      for (const t of P_.texts) out += `<text x="${t.x}" y="${t.y}" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="${t.f}" ` +
-        `textLength="${t.w}" lengthAdjust="spacingAndGlyphs" ${t.outline ? `fill="none" stroke="${c}" stroke-width="${t.f * 0.035}"` : `fill="${t.color || c}"`}>${esc(t.t)}</text>`;
+      for (const t of P_.texts) out += `<text x="${t.x}" y="${t.y}" font-family="${esc(stampFontCss(it))}" font-weight="bold" font-size="${t.f}" ` +
+        `textLength="${t.w}" lengthAdjust="${t.ls ? 'spacing' : 'spacingAndGlyphs'}" ${t.outline ? `fill="none" stroke="${c}" stroke-width="${t.f * 0.035}"` : `fill="${t.color || c}"`}>${esc(t.t)}</text>`;
       if (P_.rule) out += `<line x1="${P_.rule.x1}" y1="${P_.rule.y}" x2="${P_.rule.x2}" y2="${P_.rule.y}" stroke="${c}" stroke-width="${P_.rule.sw}"${P_.rule.dash ? ` stroke-dasharray="${P_.rule.dash.join(' ')}"` : ''}/>`;
       const g = P_.sig;
       if (g && it.img) out += `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" preserveAspectRatio="none"/>`;
       else if (g) out += `<path d="${sigPath(it.sigStrokes, g.x, g.y, g.w, g.h)}" fill="none" stroke="${it.sigColor || '#0d2a8a'}" stroke-width="${Math.max(0.5, g.w / 110)}" stroke-linecap="round" stroke-linejoin="round"/>`;
-      return out;
+      return it.ink ? `<g opacity="${it.ink}" style="mix-blend-mode:multiply">${out}</g>` : out;      // ink: see-through, darkens what's under it
     }
     case 'signature':
       if (it.img) return `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="none"/>`;
@@ -1065,6 +1089,21 @@ function sigPath(strokes, x, y, w, h) {
 }
 function selectionSvg(it, z) {
   const b = bbox(it), pad = 3 / z;
+  if (ROT_KINDS.has(it.kind)) {
+    const r = it.rot || 0, cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    let out = `<g transform="rotate(${r} ${cx} ${cy})"><rect x="${it.x - pad}" y="${it.y - pad}" width="${it.w + 2 * pad}" height="${it.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
+    if (S.selected.size === 1 && S.tool === 'select') out += `<line x1="${cx}" y1="${it.y - pad}" x2="${cx}" y2="${it.y - 22 / z}" stroke="#1e88e5" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+    out += '</g>';
+    if (S.selected.size === 1 && S.tool === 'select') {
+      const s = 4.5 / z;
+      for (const [hx, hy, k] of handlesOf(it)) {
+        if (k === 'rot') out += `<circle cx="${hx}" cy="${hy}" r="${s * 1.25}" fill="#fff" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"><title>Drag to turn (Shift: 15° steps)</title></circle>`;
+        else out += `<rect x="${hx - s}" y="${hy - s}" width="${2 * s}" height="${2 * s}" fill="#fff" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke" transform="rotate(${r} ${hx} ${hy})"/>`;
+      }
+      if (r) out += `<text x="${cx}" y="${it.y + it.h / 2}" dy="${-(it.h / 2 + 34 / z)}" font-size="${11 / z}" text-anchor="middle" fill="#1e88e5" font-family="${FONT_CSS}" transform="rotate(${r} ${cx} ${cy})">${Math.round(r * 10) / 10}°</text>`;
+    }
+    return out;
+  }
   let out = `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
   if (S.selected.size === 1 && S.tool === 'select') {
     const s = 4.5 / z;
@@ -1139,6 +1178,11 @@ function hitItem(pi, x, y) {
   for (let i = S.items.length - 1; i >= 0; i--) {
     const it = S.items[i];
     if (it.page !== pi) continue;
+    if (it.rot && ROT_KINDS.has(it.kind)) {
+      const [qx, qy] = rotPt(it, x, y, -1), t = 2 / S.zoom;
+      if (qx >= it.x - t && qx <= it.x + it.w + t && qy >= it.y - t && qy <= it.y + it.h + t) return it;
+      continue;
+    }
     const b = bbox(it);
     if (LINE_KINDS.has(it.kind)) {
       if (distToSeg(x, y, it.x1, it.y1, it.x2, it.y2) <= tol + it.width / 2) return it;
@@ -1166,6 +1210,11 @@ function hitItem(pi, x, y) {
   return null;
 }
 function handlesOf(it) {
+  if (ROT_KINDS.has(it.kind)) {               // 4 corners + the round turn handle above the top edge
+    const up = 22 / S.zoom;
+    return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h], [it.x + it.w / 2, it.y - up, 'rot']]
+      .map(([hx, hy, k]) => [...rotPt(it, hx, hy), k]);
+  }
   if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind))
     return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]];
   if (it.kind === 'bubble') {
@@ -1183,7 +1232,7 @@ function hitHandle(pi, x, y) {
   if (!it || it.page !== pi) return null;
   const tol = 7 / S.zoom;
   const hs = handlesOf(it);
-  for (let i = 0; i < hs.length; i++) if (Math.abs(hs[i][0] - x) <= tol && Math.abs(hs[i][1] - y) <= tol) return { it, i };
+  for (let i = hs.length - 1; i >= 0; i--) if (Math.abs(hs[i][0] - x) <= tol && Math.abs(hs[i][1] - y) <= tol) return { it, i };
   return null;
 }
 
@@ -1214,6 +1263,25 @@ function dragHandle(it, i, x, y, shift, orig) {
     const ob = bbox(orig), oc = [[ob.x, ob.y], [ob.x + ob.w, ob.y], [ob.x + ob.w, ob.y + ob.h], [ob.x, ob.y + ob.h]][(i + 2) % 4];
     const nb = {}; setBoxFrom(nb, oc[0], oc[1], x, y, false);
     it.points = orig.points.map(([px, py]) => [nb.x + (ob.w ? (px - ob.x) / ob.w : 0.5) * nb.w, nb.y + (ob.h ? (py - ob.y) / ob.h : 0.5) * nb.h]);
+    return;
+  }
+  if (ROT_KINDS.has(it.kind) && i === 4) {    // turn handle
+    const cx = orig.x + orig.w / 2, cy = orig.y + orig.h / 2;
+    let a = (Math.atan2(y - cy, x - cx) * 180) / Math.PI + 90;
+    a = ((a + 540) % 360) - 180;
+    if (shift) a = Math.round(a / 15) * 15; else if (Math.abs(a) < 1.5) a = 0;      // snaps straight
+    it.rot = +a.toFixed(1);
+    return;
+  }
+  if (ROT_KINDS.has(it.kind) && orig.rot) {  // resize a turned item: the opposite corner stays put
+    const [lx, ly] = rotPt(orig, x, y, -1);   // pointer in the item's own (unturned) frame
+    const cs = [[orig.x, orig.y], [orig.x + orig.w, orig.y], [orig.x + orig.w, orig.y + orig.h], [orig.x, orig.y + orig.h]];
+    const [ox, oy] = cs[(i + 2) % 4], aspect = orig.w / Math.max(orig.h, 1e-6);
+    const w = Math.max(10, Math.abs(lx - ox)), h = w / aspect;
+    const nx = lx >= ox ? ox : ox - w, ny = ly >= oy ? oy : oy - h;
+    const [wcx, wcy] = rotPt(orig, nx + w / 2, ny + h / 2);       // new centre, turned like the item
+    Object.assign(it, { x: wcx - w / 2, y: wcy - h / 2, w, h });
+    if (it.kind === 'signature') it.width = Math.max(1, w / 110);
     return;
   }
   const corners = [[orig.x, orig.y], [orig.x + orig.w, orig.y], [orig.x + orig.w, orig.y + orig.h], [orig.x, orig.y + orig.h]];
@@ -1388,7 +1456,7 @@ viewer.addEventListener('pointerup', (e) => {
     snapshot();
     const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
     if (d.kind === 'marker') it.n = nextMarkerNumber();
-    if (d.kind === 'stamp') Object.assign(it, stampFromDesign(curStamp()));
+    if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp())); stampTilt = Math.random() * 2 - 1; }
     S.items.push(it);
     changed();
     if (d.kind === 'stamp' && S.pages.length > 1) { S.drag = null; stampDialog(it, true); }
@@ -1436,15 +1504,77 @@ viewer.addEventListener('dblclick', (e) => {
   if (!pg) return;
   const [x, y] = toPage(pg, e);
   const it = hitItem(pg.index, x, y);
-  if (it && (it.kind === 'text' || it.kind === 'bubble')) openEditor(pg, it);
-  else if (it && it.kind === 'marker') {
+  if (it) editItem(it);
+});
+const EDITABLE = new Set(['text', 'bubble', 'marker', 'stamp']);
+function editItem(it) {
+  const pg = S.pages[it.page];
+  if (it.kind === 'text' || it.kind === 'bubble') openEditor(pg, it);
+  else if (it.kind === 'marker') {
     const v = prompt('Number for this marker:', it.n);
     const n = parseInt(v, 10);
     if (v !== null && n >= 0 && n !== it.n) { snapshot(); it.n = n; changed(); }
-  } else if (it && it.kind === 'stamp') {
-    stampDialog(it, false);
-  }
+  } else if (it.kind === 'stamp') stampDialog(it, false);
+}
+
+/* ---- right-click menu on anything you've added ---- */
+viewer.addEventListener('contextmenu', (e) => {
+  if (!S.pdf) return;
+  const pg = pageAt(e.clientX, e.clientY);
+  if (!pg) return;
+  const [x, y] = toPage(pg, e), it = hitItem(pg.index, x, y);
+  if (!it) return;                                   // the page itself: the browser's menu (copy text etc.)
+  e.preventDefault();
+  if (S.editor) commitEditor();
+  if (S.tool !== 'select') setTool('select');         // so the resize / turn handles show
+  if (!S.selected.has(it.id)) S.selected = new Set([it.id]);
+  renderAllAnnots();
+  const one = S.selected.size === 1, rot = one && ROT_KINDS.has(it.kind);
+  const editLabel = { text: 'Edit text', bubble: 'Edit text', marker: 'Change number…', stamp: 'Wording, size and pages…' }[it.kind];
+  const m = $('#ctx-menu');
+  m.innerHTML = (one && editLabel ? `<button data-a="edit">${editLabel}</button>` : '') +
+    (one && it.kind === 'stamp' && it.design && S.stamps.some((d) => d.id === it.design) ? '<button data-a="design">Change this stamp design…</button>' : '') +
+    (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
+           (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
+    '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
+    '<div class="sep"></div><button data-a="del" class="danger">Delete<span class="k">Del</span></button>';
+  m.classList.add('open');
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(e.clientX, window.innerWidth - r.width - 6) + 'px';
+  m.style.top = Math.min(e.clientY, window.innerHeight - r.height - 6) + 'px';
+  ctxItem = it;
 });
+let ctxItem = null;
+const closeCtx = () => $('#ctx-menu').classList.remove('open');
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctx-menu')) closeCtx(); }, true);
+window.addEventListener('blur', closeCtx);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); }, true);
+$('#ctx-menu').onclick = (e) => {
+  const a = e.target.closest('[data-a]')?.dataset.a, it = ctxItem;
+  if (!a || !it) return;
+  closeCtx();
+  const sel = S.items.filter((i) => S.selected.has(i.id));
+  if (a === 'edit') editItem(it);
+  else if (a === 'design') openStampCreator(S.stamps.find((d) => d.id === it.design));
+  else if (a === 'rl' || a === 'rr' || a === 'r0') {
+    snapshot(); it.rot = a === 'r0' ? 0 : +(((it.rot || 0) + (a === 'rl' ? -5 : 5) + 540) % 360 - 180).toFixed(1); changed();
+  } else if (a === 'dup') duplicateSelected();
+  else if (a === 'front' || a === 'back') {
+    snapshot();
+    const rest = S.items.filter((i) => !S.selected.has(i.id));
+    S.items = a === 'front' ? [...rest, ...sel] : [...sel, ...rest];
+    changed();
+  } else if (a === 'del') deleteSelected();
+};
+function duplicateSelected() {
+  const sel = S.items.filter((i) => S.selected.has(i.id));
+  if (!sel.length) return;
+  snapshot();
+  const off = 12, copies = sel.map((i) => { const c = JSON.parse(JSON.stringify(i)); c.id = S.nextId++; delete c.group; moveItem(c, i, off, off); return c; });
+  S.items.push(...copies);
+  S.selected = new Set(copies.map((c) => c.id));
+  changed();
+}
 
 let lastGhostPage = null;
 function hover(e) {
@@ -1828,10 +1958,11 @@ function updateStampButton() {
 // A small picture of a design, for the menu and the creator's preview.
 function stampPreviewSvg(d, maxW, maxH, withSig = true, truePx = 0) {
   const it = { kind: 'stamp', x: 0, y: 0, color: d.color || S.colors.stamp, ...stampFromDesign(d, withSig) };
-  const a = stampAspect(it);
+  if (!truePx) it.rot = 0;                         // small menu pictures stay straight
+  const a = stampAspect(it), rad = ((it.rot || 0) * Math.PI) / 180, c = Math.abs(Math.cos(rad)), sn = Math.abs(Math.sin(rad));
   it.h = truePx || Math.min(maxH, maxW / a); it.w = it.h * a;
-  const p = 2;
-  return `<svg width="${it.w + 2 * p}" height="${it.h + 2 * p}" viewBox="${-p} ${-p} ${it.w + 2 * p} ${it.h + 2 * p}">${itemSvg(it, 1, true)}</svg>`;
+  const W = it.w * c + it.h * sn, H = it.w * sn + it.h * c, p = 2;      // room for the turned stamp
+  return `<svg width="${W + 2 * p}" height="${H + 2 * p}" viewBox="${(it.w - W) / 2 - p} ${(it.h - H) / 2 - p} ${W + 2 * p} ${H + 2 * p}">${itemSvg(it, 1, true)}</svg>`;
 }
 function toggleStampMenu() {
   const m = $('#stamp-menu');
@@ -1912,6 +2043,11 @@ function openStampCreator(d) {
   $('#sn-linestyle').value = creating.lineStyle || 'x';
   $('#sn-sigsize').value = Math.round((creating.sigScale || 1) * 100);
   $('#sn-size').value = Math.round(designH(creating));
+  $('#sn-rot').value = creating.rot || 0;
+  $('#sn-tilt').value = String(creating.tilt || 0);
+  $('#sn-font').value = creating.font || 'sans';
+  $('#sn-spacing').value = Math.round((creating.spacing || 0) * 100);
+  $('#sn-ink').value = Math.round((creating.ink || 1) * 100);
   $('#sn-del').style.display = d && S.stamps.length > 1 ? '' : 'none';
   $('#sn-err').textContent = '';
   snSizeTouched = !!creating.h;
@@ -1934,6 +2070,11 @@ function stampCreatorUpdate() {
   c.bigDate = $('#sn-bigdate').checked;
   c.lineStyle = $('#sn-linestyle').value;
   c.sigScale = +$('#sn-sigsize').value / 100;
+  c.rot = +$('#sn-rot').value; c.tilt = +$('#sn-tilt').value; c.font = $('#sn-font').value;
+  c.spacing = +$('#sn-spacing').value / 100; c.ink = +$('#sn-ink').value / 100;
+  $('#sn-rot-val').textContent = (c.rot > 0 ? '+' : '') + c.rot + '°';
+  $('#sn-spacing-val').textContent = c.spacing ? '+' + Math.round(c.spacing * 100) + '%' : 'Normal';
+  $('#sn-ink-val').textContent = c.ink >= 1 ? 'Solid' : Math.round(c.ink * 100) + '%';
   $('#sn-sigsize-row').classList.toggle('off', !c.sigLine);
   $('#sn-sigsize-val').textContent = $('#sn-sigsize').value + '%';
   if (snSizeTouched) c.h = +$('#sn-size').value; else $('#sn-size').value = Math.round(designH(c));
@@ -2272,6 +2413,10 @@ function invert([a, b, c, d, e, f]) {
 }
 function itemOps(it, ctx) {
   const P = PDFLib, ops = [P.pushGraphicsState()];
+  if (it.rot && ROT_KINDS.has(it.kind)) {           // turn around the centre, same as on screen
+    const a = (it.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a), cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    ops.push(P.concatTransformationMatrix(c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy));
+  }
   const [r, g, b] = hexRgb(it.color);
   const poly = (pts) => { ops.push(P.moveTo(...pts[0])); for (const p of pts.slice(1)) ops.push(P.lineTo(...p)); };
   const rect = (x, y, w, h) => { poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]); ops.push(P.closePath()); };
@@ -2337,7 +2482,8 @@ function itemOps(it, ctx) {
       break;
     }
     case 'stamp': {
-      const P_ = stampParts(it);
+      const P_ = stampParts(it), [sfName, sFont, sSet] = ctx.stampFont(it);
+      if (it.ink) ops.push(P.setGraphicsState(ctx.inkState(it.ink)));
       ops.push(P.setStrokingRgbColor(r, g, b));
       for (const q of P_.borders) {
         const { x, y, w, h, r: rr } = q;
@@ -2352,10 +2498,11 @@ function itemOps(it, ctx) {
         ops.push(P.moveTo(P_.rule.x1, P_.rule.y), P.lineTo(P_.rule.x2, P_.rule.y), P.stroke(), P.setDashPattern([], 0), P.setLineCap(P.LineCapStyle.Round));
       }
       for (const t of P_.texts) {
-        const label = [...t.t].filter((ch) => ctx.boldChars.has(ch.codePointAt(0))).join('');
+        const label = [...t.t].filter((ch) => sSet.has(ch.codePointAt(0))).join('');
         if (!label) continue;
-        const squeeze = (t.w / (ctx.bold.widthOfTextAtSize(label, 1) * t.f)) * 100;     // stretch to the same width as on screen
-        ops.push(P.setFillingRgbColor(...(t.color ? hexRgb(t.color) : [r, g, b])), P.beginText(), P.setFontAndSize(ctx.boldName(), t.f), P.setCharacterSqueeze(squeeze));
+        const tc = (t.ls || 0) * t.f, n = [...label].length;
+        const squeeze = (t.w / (sFont.widthOfTextAtSize(label, 1) * t.f + tc * (n - 1))) * 100;     // stretch to the same width as on screen
+        ops.push(P.setFillingRgbColor(...(t.color ? hexRgb(t.color) : [r, g, b])), P.beginText(), P.setFontAndSize(sfName, t.f), P.setCharacterSqueeze(squeeze), P.setCharacterSpacing(tc));
         if (t.outline) ops.push(P.setLineWidth(t.f * 0.035), P.setTextRenderingMode(P.TextRenderingMode.Outline));
         ops.push(P.setTextMatrix(1, 0, 0, -1, t.x, t.y), P.showText(ctx.bold.encodeText(label)));
         if (t.outline) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
@@ -2436,6 +2583,11 @@ async function buildPdf({ redacted = false } = {}) {
     const k = fonts[key] ? key : 'S:' + stdFace(f); fkOf.set(it, k);
     if (!fonts[k]) fonts[k] = await doc.embedFont(stdFace(f));
   }
+  const stampFonts = {}, stampSets = {};               // bold Times / Courier for stamps that use them
+  for (const it of S.items) {
+    const face = it.kind === 'stamp' && STAMP_FONTS[it.font]?.[1];
+    if (face && face !== 'Helvetica-Bold' && !stampFonts[face]) { stampFonts[face] = await doc.embedFont(face); stampSets[face] = new Set(stampFonts[face].getCharacterSet()); }
+  }
   const fontSets = Object.fromEntries(Object.entries(fonts).filter(([, v]) => v).map(([k, v]) => [k, new Set(v.getCharacterSet())]));
   const byPage = new Map();
   for (const it of S.items) {
@@ -2461,6 +2613,13 @@ async function buildPdf({ redacted = false } = {}) {
       boldName: () => (boldName ||= page.node.newFontDictionary('QPHelvB', bold.ref)),
       imageName: (key) => (imgNames[key] ||= page.node.newXObject('QPImg', embedded[key].ref)),
       fontName: () => (fontName ||= page.node.newFontDictionary('QPHelv', font.ref)),
+      stampFont: (it) => {
+        const face = (STAMP_FONTS[it.font] || STAMP_FONTS.sans)[1], f = stampFonts[face];
+        if (face === 'Helvetica-Bold' || !f) return [ctx.boldName(), bold, boldChars];
+        return [(ctx.fnames['B:' + face] ||= page.node.newFontDictionary('QPSF', f.ref)), f, stampSets[face]];
+      },
+      inkState: (a) => (ctx.inks[a] ||= page.node.newExtGState('QPInk', doc.context.register(doc.context.obj({ Type: 'ExtGState', ca: a, CA: a, BM: 'Multiply' })))),
+      inks: {},
       fontFor: (it) => {                     // [resource name, font, character set] for a text item
         const k = fkOf.get(it);
         if (!k || !fonts[k]) return [ctx.fontName(), font, charset];
@@ -2825,6 +2984,7 @@ window.addEventListener('keydown', (e) => {
     if (typing) return;
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); return; }
+    if (k === 'd') { e.preventDefault(); duplicateSelected(); return; }
     if (k === 'a') { e.preventDefault(); setTool('select'); S.selected = new Set(S.items.map((i) => i.id)); renderAllAnnots(); return; }
     return;
   }
@@ -2836,6 +2996,16 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
   if (e.key === ' ') { e.preventDefault(); useFavourite(); return; }
+  if ((e.key === '[' || e.key === ']') && S.selected.size) {          // turn: 1° (Shift 5°)
+    const sel = S.items.filter((i) => S.selected.has(i.id) && ROT_KINDS.has(i.kind));
+    if (sel.length) {
+      e.preventDefault(); snapshot();
+      const d = (e.key === '[' ? -1 : 1) * (e.shiftKey ? 5 : 1);
+      sel.forEach((i) => { i.rot = +((((i.rot || 0) + d + 540) % 360) - 180).toFixed(1); });
+      changed();
+    }
+    return;
+  }
   if (e.key.startsWith('Arrow') && S.selected.size) {
     e.preventDefault();
     const step = e.shiftKey ? 10 : 1;
@@ -3160,4 +3330,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
