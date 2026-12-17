@@ -140,14 +140,24 @@ body.tool-draw .page { cursor: crosshair; }
 .shapes-btn .caret { margin-left: 5px; font-size: 10px; color: var(--bar-dim); }
 .shapes-btn.on .caret { color: #dfe8ff; }
 .shapes-btn.menu-open { background: #3a404a; }
-#stamp-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 210px; padding: 6px;
+#stamp-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 3px; width: 244px; max-height: 75vh; overflow-y: auto; padding: 6px;
               background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
 #stamp-menu.open { display: flex; }
 #stamp-menu button { display: flex; align-items: center; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer; font: inherit; text-align: left; }
 #stamp-menu button:hover { background: #3a404a; }
 #stamp-menu button.on { background: #2f3d55; outline: 1px solid var(--accent); }
-#stamp-menu .stamp-chip { display: inline-block; padding: 2px 9px; border: 2.5px solid #ef5350; border-radius: 5px; color: #ef5350; font-weight: 800; letter-spacing: .04em; font-size: 13px; }
+#stamp-menu .st-item { display: flex; gap: 3px; }
+#stamp-menu .pick { flex: 1; justify-content: center; background: #f4f5f7; padding: 4px; }
+#stamp-menu .pick:hover { background: #fff; }
+#stamp-menu .pick.on { background: #fff; outline: 2px solid var(--accent); outline-offset: 1px; }
+#stamp-menu .edit { flex: none; width: 28px; justify-content: center; color: var(--bar-dim); font-size: 14px; padding: 0; }
+#stamp-menu .edit:hover { color: #fff; }
+#stamp-menu .wide { margin-top: 2px; }
 #stamp-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
+#stamp-menu .st-size-cap { color: var(--bar-dim); font-size: 11.5px; padding: 0 6px 2px; }
+#stamp-menu .st-size-row { display: flex; gap: 4px; padding: 0 4px 2px; }
+#stamp-menu .st-size-row button { flex: 1; justify-content: center; border: 1px solid #454c58; padding: 4px 0; font-weight: 600; }
+#stamp-menu .st-size-row button.on { background: var(--accent); border-color: var(--accent); color: #fff; outline: 0; }
 #sig-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 290px; max-height: 70vh; overflow-y: auto; padding: 6px;
             background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; color-scheme: dark; scrollbar-width: thin; }
 #sig-menu.open { display: flex; }
@@ -214,6 +224,29 @@ dialog h2 { margin: 0 0 10px; font-size: 17px; }
 dialog .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
 dialog .row .grow { flex: 1; }
 #dlg-stamp { width: 400px; }
+#dlg-stampnew { width: 470px; }
+#dlg-stampnew .sn-grid { display: grid; grid-template-columns: 92px 1fr; gap: 9px 10px; align-items: center; }
+#dlg-stampnew .sn-grid > span { font-weight: 600; }
+#dlg-stampnew input[type=text], #dlg-stampnew select { font: inherit; padding: 5px 8px; border: 1px solid #ccd3de; border-radius: 6px; min-width: 0; }
+#sn-main { font-weight: 700 !important; letter-spacing: .04em; text-transform: uppercase; }
+#sn-extra { text-transform: uppercase; }
+#dlg-stampnew input::placeholder { text-transform: none; font-weight: 400; letter-spacing: 0; }
+#dlg-stampnew label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+#dlg-stampnew .sn-checks { display: flex; flex-direction: column; gap: 5px; }
+#sn-withsig-row.off { color: #999; }
+#sn-signote { color: #777; font-size: 12px; margin-left: 24px; }
+#sn-colors, #sn-dcolors { display: flex; gap: 7px; align-items: center; }
+#dlg-stampnew .sn-inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#dlg-stampnew .sn-inline .lbl { color: #555; }
+#dlg-stampnew .off { opacity: .45; pointer-events: none; }
+#sn-dcolors .same { padding: 1px 7px; font-size: 11.5px; }
+#sn-dcolors .same.on { outline: 2px solid #333; outline-offset: 1px; }
+#sn-dcolors .swatch.on { outline: 2px solid #333; outline-offset: 2px; }
+#sn-colors .swatch.on { outline: 2px solid #333; outline-offset: 2px; }
+#dlg-stampnew .sn-border { display: flex; gap: 14px; align-items: center; }
+#sn-preview { margin-top: 14px; min-height: 76px; display: flex; align-items: center; justify-content: center; background: #f4f5f7; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px; }
+#sn-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 6px; }
+#sn-del { color: #c62828; }
 #dlg-stamp .st-lbl { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 #st-label { flex: 1; font: inherit; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 6px 8px; border: 1px solid #ccd3de; border-radius: 6px; color: #c62828; }
 #dlg-stamp .st-quick { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 4px 66px; }
@@ -389,6 +422,29 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <span class="grow"></span><button class="primary" id="sigs-close">Close</button></div>
 </dialog>
 
+<dialog id="dlg-stampnew">
+  <form method="dialog" id="stamp-new-form">
+    <h2 id="sn-title">New stamp</h2>
+    <div class="sn-grid">
+      <span>Wording</span><input type="text" id="sn-main" maxlength="30" autocomplete="off" spellcheck="false" placeholder="e.g. RECEIVED">
+      <span>Date line</span><select id="sn-date"></select>
+      <span></span><div id="sn-date-opts" class="sn-inline"><label><input type="checkbox" id="sn-bigdate"> Big date</label><span class="lbl">Date colour</span><div id="sn-dcolors"></div></div>
+      <span>Extra line</span><input type="text" id="sn-extra" maxlength="40" autocomplete="off" spellcheck="false" placeholder="optional, e.g. ACCOUNTS PAYABLE">
+      <span>Signature</span><div class="sn-checks">
+        <div class="sn-inline"><label><input type="checkbox" id="sn-sigline"> Signature line</label>
+          <select id="sn-linestyle"><option value="x">X ________</option><option value="plain">________</option><option value="dash">- - - - - - -</option></select></div>
+        <div id="sn-withsig-row" class="sn-inline"><span class="lbl">On the line</span><select id="sn-sig"></select></div>
+        <div id="sn-signote"></div></div>
+      <span>Colour</span><div id="sn-colors"></div>
+      <span>Lettering</span><div class="sn-inline"><select id="sn-letters"><option value="solid">Solid</option><option value="outline">Outline (hollow)</option></select></div>
+      <span>Border</span><div class="sn-border"><label><input type="radio" name="sn-border" value="single"> Bold</label><label><input type="radio" name="sn-border" value="thin"> Thin</label><label><input type="radio" name="sn-border" value="double"> Double</label><label><input type="radio" name="sn-border" value="none"> None</label></div>
+      <span>Corners</span><div class="sn-inline"><select id="sn-corners"><option value="round">Rounded</option><option value="square">Square</option></select></div>
+    </div>
+    <div id="sn-preview"></div>
+    <div id="sn-err"></div>
+    <div class="row"><button type="button" id="sn-del">Delete</button><span class="grow"></span><button type="button" id="sn-cancel">Cancel</button><button class="primary" id="sn-ok" value="ok">Save and use</button></div>
+  </form>
+</dialog>
 <dialog id="dlg-stamp">
   <form method="dialog" id="stamp-form">
     <h2>Stamp</h2>
@@ -445,7 +501,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>S / Sign ▾</td><td>Last used signature. The Sign ▾ menu picks another one or adds a new one (drawn, typed in a handwriting font, or a picture)</td></tr>
     <tr><td>W / X</td><td>Whiteout / black Redact box. These only cover: use "Save redacted…" to really remove what's underneath</td></tr>
     <tr><td>Page Up / Down</td><td>Previous / next page. The box at the bottom right also has ◀ ▶, a page number you can type, and the page previews button</td></tr>
-    <tr><td>C</td><td>Stamp. Stamp ▾ picks COPY, RECEIVED, PAID or your own. Put it on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
+    <tr><td>C</td><td>Stamp. Stamp ▾ picks a stamp, sets the size, and "+ New stamp…" makes your own with today's date, an extra line and a signature line (with your signature on it if you like). Put it on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
