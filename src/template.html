@@ -23,11 +23,14 @@ button, select, input { font: inherit; }
 .bar2 { background: var(--bar2); border-top: 1px solid var(--line); border-bottom: 1px solid #1b1e23; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
-.bar2 { gap: 8px; padding: 6px 8px; }
-.grp { display: flex; align-items: center; gap: 4px; background: #23272e; border: 1px solid #3d434d; border-radius: 9px; padding: 3px 6px 3px 0; }
-.grp .cap { align-self: stretch; display: flex; align-items: center; padding: 0 8px; margin-right: 4px; border-right: 1px solid #3d434d;
-            font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #8f98a6; }
+.bar1, .bar2 { gap: 8px; padding: 11px 8px 6px; align-items: stretch; }
+.bar1 > .btn, .bar1 > #file-name { align-self: center; }
+.grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 4px 6px; }
+.grp .cap { position: absolute; top: -8px; left: 9px; padding: 0 5px; line-height: 14px; border-radius: 4px;
+            font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #9aa4b2; background: var(--bar); }
+.bar2 .grp .cap { background: var(--bar2); }
 .grp .label { margin-left: 6px; }
+#tools { display: inline-flex; gap: 2px; }
 #swatches { display: inline-flex; gap: 3px; }
 .btn { background: transparent; color: var(--bar-fg); border: 1px solid transparent; border-radius: 6px;
        padding: 5px 7px; cursor: pointer; white-space: nowrap; }
@@ -40,7 +43,7 @@ button, select, input { font: inherit; }
 .swatch { width: 19px; height: 19px; border-radius: 4px; border: 1px solid #0006; cursor: pointer; padding: 0; }
 .swatch:hover { outline: 2px solid #fff8; }
 #cur-color { width: 28px; height: 22px; border: 1px solid #9aa3b0; margin-left: 2px; border-radius: 4px; padding: 0; background: none; cursor: pointer; }
-.num { width: 50px; background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
+.num { width: 44px; background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
 select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 150px; }
 #zoom-label { min-width: 48px; text-align: center; display: inline-block; }
 #page-label { color: var(--bar-dim); margin: 0 4px 0 6px; padding-left: 10px; border-left: 1px solid #3d434d; }
@@ -118,22 +121,29 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #update .later { background: transparent; color: #dbe6ff; }
 #help .ver { color: #777; font-size: 12px; font-weight: normal; margin-left: 8px; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
-@media (max-width: 1500px) { .btn .k { display: none; } #file-name { display: none; } }
+@media (max-width: 1750px) { .btn .k { display: none; } #file-name { display: none; } }
 </style>
 </head>
 <body class="tool-select">
 
-<div class="bar" id="bar1">
-  <button class="btn" id="b-open" title="Open a PDF (Ctrl+O)">Open</button>
-  <button class="btn" id="b-save" title="Save (Ctrl+S)">Save</button>
-  <button class="btn" id="b-saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
-  <button class="btn" id="b-redacted" title="Save a copy where everything under Whiteout/Redact boxes is permanently removed">Save redacted…</button>
-  <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
-  <div class="sep"></div>
-  <span id="tools"></span>
-  <div class="sep"></div>
-  <button class="btn" id="b-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
-  <button class="btn" id="b-redo" title="Redo (Ctrl+Y)">↷ Redo</button>
+<div class="bar bar1" id="bar1">
+  <div class="grp file">
+    <span class="cap">File</span>
+    <button class="btn" id="b-open" title="Open a PDF (Ctrl+O)">Open</button>
+    <button class="btn" id="b-save" title="Save (Ctrl+S)">Save</button>
+    <button class="btn" id="b-saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
+    <button class="btn" id="b-redacted" title="Save a copy where everything under Whiteout/Redact boxes is permanently removed">Save redacted…</button>
+    <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
+  </div>
+  <div class="grp tools">
+    <span class="cap">Tools</span>
+    <span id="tools"></span>
+  </div>
+  <div class="grp edit">
+    <span class="cap">Edit</span>
+    <button class="btn" id="b-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
+    <button class="btn" id="b-redo" title="Redo (Ctrl+Y)">↷ Redo</button>
+  </div>
   <span class="grow"></span>
   <span id="file-name"></span>
   <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
@@ -143,8 +153,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <span class="cap">Style</span>
     <span id="swatches"></span>
     <input type="color" id="cur-color" title="Custom colour for the current tool">
-    <span class="label">Line</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Line width">
-    <span class="label">Text</span><input class="num" id="i-size" type="number" min="5" max="96" value="12" title="Text size">
+    <span class="label">Thickness</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Thickness of outlines, lines, underlines and arrows (1–20)">
+    <span class="label">Text size</span><input class="num" id="i-size" type="number" min="5" max="96" value="12" title="Size of added text (5–96)">
   </div>
   <div class="grp">
     <span class="cap">Signature</span>
