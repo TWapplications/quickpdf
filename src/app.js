@@ -412,8 +412,49 @@ function setZoom(z, anchor = null) {
     viewer.scrollTop += r2.top + ref.py * z - ay;
   }
   $('#zoom-label').textContent = Math.round(z * 100) + '%';
+  wakeNav();
   if (S.selected.size) renderAllAnnots();      // resize handles depend on zoom
   scheduleRender(120);
+}
+// + / − buttons and Ctrl +/− step through these; the zoom menu lists them (Ctrl + wheel stays smooth)
+const ZOOM_STEPS = [25, 50, 75, 90, 100, 110, 120, 130, 140, 150, 175, 200, 250, 300, 400];
+function zoomStep(dir) {
+  const cur = Math.round(S.zoom * 100);
+  const next = dir > 0 ? ZOOM_STEPS.find((z) => z > cur) : [...ZOOM_STEPS].reverse().find((z) => z < cur);
+  if (next) setZoom(next / 100);
+}
+function buildZoomMenu() {
+  const m = $('#zoom-menu');
+  m.innerHTML = `<div class="grid">${ZOOM_STEPS.map((z) => `<button data-z="${z}">${z}%</button>`).join('')}</div>` +
+    `<label class="custom">Other size <input id="zoom-custom" type="text" inputmode="numeric" placeholder="e.g. 135"> %</label>`;
+  m.onclick = (e) => { const b = e.target.closest('[data-z]'); if (b) { setZoom(+b.dataset.z / 100); closeZoomMenu(); } };
+  $('#zoom-custom').onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      const v = parseFloat(e.target.value);
+      if (v >= 10 && v <= 1200) { setZoom(v / 100); closeZoomMenu(); } else e.target.select();
+    }
+    if (e.key === 'Escape') closeZoomMenu();
+    e.stopPropagation();                                  // typing a number must not trigger tool shortcuts
+  };
+  $('#zoom-label').onclick = () => (m.classList.contains('open') ? closeZoomMenu() : openZoomMenu());
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#zoom-menu, #zoom-label')) closeZoomMenu(); }, true);
+}
+function openZoomMenu() {
+  const cur = Math.round(S.zoom * 100);
+  document.querySelectorAll('#zoom-menu [data-z]').forEach((b) => b.classList.toggle('on', +b.dataset.z === cur));
+  $('#zoom-custom').value = '';
+  $('#zoom-menu').classList.add('open'); $('#zoom-label').classList.add('open');
+}
+function closeZoomMenu() {
+  $('#zoom-menu').classList.remove('open'); $('#zoom-label').classList.remove('open');
+  if (document.activeElement?.closest?.('#pagenav')) $('#viewer').focus({ preventScroll: true });   // keys go back to the page
+}
+let navWakeTimer = null;
+function wakeNav() {                  // show the zoom box clearly for a moment after the zoom changes
+  const n = $('#pagenav');
+  n.classList.add('wake');
+  clearTimeout(navWakeTimer);
+  navWakeTimer = setTimeout(() => n.classList.remove('wake'), 1200);
 }
 function fitWidth(keep = true) {
   if (!S.pages.length) return;
@@ -606,7 +647,8 @@ function buildThumbs() {
   }, { root: thumbsEl, rootMargin: '400px 0px' });
   for (const pg of S.pages) thumbObserver.observe(pg.thumb.el);
   const many = S.pages.length > 1;
-  $('#pagenav').classList.toggle('on', many);
+  $('#pagenav').classList.add('on');
+  $('#pagenav').classList.toggle('single', !many);
   $('#nav-total').textContent = S.pages.length;
   setThumbsShown(many && thumbsWanted());
 }
@@ -2019,8 +2061,8 @@ window.addEventListener('keydown', (e) => {
     if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); return; }
     if (k === 'o') { e.preventDefault(); openDialog(); return; }
     if (k === 'p') { e.preventDefault(); printDoc(); return; }
-    if (k === '=' || k === '+') { e.preventDefault(); setZoom(S.zoom * 1.25); return; }
-    if (k === '-') { e.preventDefault(); setZoom(S.zoom / 1.25); return; }
+    if (k === '=' || k === '+') { e.preventDefault(); zoomStep(1); return; }
+    if (k === '-') { e.preventDefault(); zoomStep(-1); return; }
     if (k === '0') { e.preventDefault(); setZoom(1); return; }
     if (k === '1') { e.preventDefault(); fitWidth(); return; }
     if (k === '2') { e.preventDefault(); fitPage(); return; }
@@ -2106,8 +2148,8 @@ window.addEventListener('blur', closeShapesMenu);
 function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
     ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker">` +
-      `<span class="ico"></span>Shapes<span class="caret">▾</span></button>`
-    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span>${label}<span class="k">${key}</span></button>`).join('');
+      `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
+    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { toggleShapesMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
@@ -2136,7 +2178,8 @@ function buildToolbar() {
     saveAs(true);
   };
   $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
-  $('#b-zin').onclick = () => setZoom(S.zoom * 1.25); $('#b-zout').onclick = () => setZoom(S.zoom / 1.25);
+  $('#b-zin').onclick = () => zoomStep(1); $('#b-zout').onclick = () => zoomStep(-1);
+  buildZoomMenu();
   $('#b-fitw').onclick = () => fitWidth(); $('#b-fitp').onclick = fitPage;
   $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
 }
