@@ -188,7 +188,7 @@ async function openFile(file, handle = null) {
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
     $('#empty').style.display = 'none';
-    fitWidth(false);
+    openZoom();
     viewer.scrollTop = 0;
     renderAllAnnots();
     updateTitle();
@@ -289,6 +289,7 @@ function layoutPages() {
 function setZoom(z, anchor = null) {
   if (!S.pages.length) return;
   z = clamp(z, 0.1, 12);
+  rememberZoom(z);
   const vr = viewer.getBoundingClientRect();
   const ax = anchor ? anchor.x : vr.left + vr.width / 2, ay = anchor ? anchor.y : vr.top + vr.height / 2;
   // remember which page point is under the anchor
@@ -314,13 +315,38 @@ function fitWidth(keep = true) {
   const cur = currentPage();
   const w = Math.max(...S.pages.map((p) => p.w));
   setZoom((viewer.clientWidth - 64) / w);
+  rememberZoom('width');
   if (keep) goToPage(cur);
 }
 function fitPage() {
   if (!S.pages.length) return;
   const cur = currentPage(), pg = S.pages[cur];
   setZoom(Math.min((viewer.clientWidth - 64) / pg.w, (viewer.clientHeight - 40) / pg.h));
+  rememberZoom('page');
   goToPage(cur);
+}
+// How new files open: the last zoom you chose (Fit width, Fit page or a size).
+// Until you choose, pages fit the width but are never shown larger than 150%.
+const ZOOM_KEY = 'quickpdf.zoom.v1';
+let zoomRemembering = true;
+function rememberZoom(v) {
+  if (!zoomRemembering) return;
+  try { localStorage.setItem(ZOOM_KEY, JSON.stringify(v)); } catch (e) { /* ignore */ }
+}
+function openZoom() {
+  let pref = null;
+  try { pref = JSON.parse(localStorage.getItem(ZOOM_KEY)); } catch (e) { /* ignore */ }
+  zoomRemembering = false;
+  try {
+    if (pref === 'width') fitWidth(false);
+    else if (pref === 'page') { fitPage(); }
+    else if (typeof pref === 'number' && pref > 0) setZoom(pref);
+    else {
+      const w = Math.max(...S.pages.map((p) => p.w));
+      setZoom(Math.min((viewer.clientWidth - 64) / w, 1.5));
+    }
+  } finally { zoomRemembering = true; }
+  viewer.scrollTop = 0;
 }
 function currentPage() {
   const vr = viewer.getBoundingClientRect(), cy = vr.top + vr.height / 2;
