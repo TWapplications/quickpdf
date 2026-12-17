@@ -23,15 +23,15 @@ button, select, input { font: inherit; }
 /* ---------- toolbars ---------- */
 .bar { display: flex; align-items: center; gap: 2px; padding: 5px 8px; background: var(--bar); color: var(--bar-fg);
        flex-wrap: wrap; user-select: none; }
-.bar2 { background: var(--bar2); border-top: 1px solid var(--line); border-bottom: 1px solid #1b1e23; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
-.bar1, .bar2 { gap: 8px; padding: 11px 8px 6px; align-items: stretch; }
-.bar1 > .btn, .bar1 > #file-name { align-self: center; }
-.grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 4px 6px; }
+.bar1 { gap: 13px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
+.bar1 > .btn { align-self: center; }
+.grp.view { margin-left: auto; }
+.pair { display: flex; gap: 8px; align-items: stretch; }   /* Style and Signature stay on the same row */
+.grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 3px 6px; }
 .grp .cap { position: absolute; top: -8px; left: 9px; padding: 0 5px; line-height: 14px; border-radius: 4px;
             font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #9aa4b2; background: var(--bar); }
-.bar2 .grp .cap { background: var(--bar2); }
 .grp .label { margin-left: 6px; }
 #tools { display: inline-flex; gap: 2px; }
 #swatches { display: inline-flex; gap: 3px; }
@@ -42,16 +42,22 @@ button, select, input { font: inherit; }
 .btn.on { background: var(--accent); color: #fff; }
 .btn .k { font-size: 10px; color: var(--bar-dim); margin-left: 4px; }
 .btn.on .k { color: #dfe8ff; }
+.btn .ico { display: inline-flex; vertical-align: -4px; margin-right: 5px; color: #c3cad5; }
+.btn.on .ico { color: #fff; }
+#b-save { position: relative; }
+#b-save.dirty::after { content: ''; position: absolute; top: 3px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: #ffa726; box-shadow: 0 0 0 2px #1f2329; }
 .btn:disabled { opacity: .4; cursor: default; background: transparent; }
 .swatch { width: 19px; height: 19px; border-radius: 4px; border: 1px solid #0006; cursor: pointer; padding: 0; }
 .swatch:hover { outline: 2px solid #fff8; }
+.swatch.on { outline: 2px solid #fff; outline-offset: 1px; }
 #cur-color { width: 28px; height: 22px; border: 1px solid #9aa3b0; margin-left: 2px; border-radius: 4px; padding: 0; background: none; cursor: pointer; }
 .num { width: 44px; background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
 select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 150px; }
 #zoom-label { min-width: 48px; text-align: center; display: inline-block; }
-#page-label { color: var(--bar-dim); margin: 0 4px 0 6px; padding-left: 10px; border-left: 1px solid #3d434d; }
 .grow { flex: 1; }
-#file-name { color: var(--bar-dim); max-width: 220px; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#file-name { color: var(--bar-fg); min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#unsaved { color: #ffb74d; margin-left: 10px; white-space: nowrap; display: none; }
+#unsaved.on { display: inline; }
 
 /* ---------- viewer ---------- */
 #viewer { flex: 1; overflow: auto; position: relative; outline: none; }
@@ -70,6 +76,8 @@ body.thumbs-on #thumbs { display: block; }
 #pagenav { position: absolute; right: 22px; bottom: 16px; z-index: 20; display: none; align-items: center; gap: 2px;
            background: #23272eee; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 22px; padding: 4px 6px; box-shadow: 0 4px 16px #0006; }
 #pagenav.on { display: flex; }
+#pagenav { opacity: .45; transition: opacity .15s; }
+#pagenav:hover, #pagenav:focus-within { opacity: 1; }
 body.thumbs-on #pagenav { right: 186px; }
 #pagenav button { background: transparent; color: var(--bar-fg); border: 0; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
 #pagenav button:hover { background: #3a404a; }
@@ -96,7 +104,6 @@ body.tool-draw .page { cursor: crosshair; }
           font-family: Helvetica, Arial, sans-serif; min-width: 30px; }
 .editor.in-bubble { white-space: pre-wrap; word-wrap: break-word; background: transparent; border-color: #1e88e5aa; min-width: 0; }
 /* ---------- Shapes drop-down ---------- */
-.shapes-btn .ico { display: inline-flex; vertical-align: -5px; margin-right: 5px; }
 .shapes-btn .caret { margin-left: 5px; font-size: 10px; color: var(--bar-dim); }
 .shapes-btn.on .caret { color: #dfe8ff; }
 .shapes-btn.menu-open { background: #3a404a; }
@@ -125,7 +132,9 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
    border-radius: 14px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 22px; background: #0004; }
 
 /* ---------- status bar ---------- */
-#status { background: var(--bar); color: var(--bar-dim); padding: 4px 10px; font-size: 12px; min-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#statusbar { display: flex; align-items: center; gap: 16px; background: var(--bar); color: var(--bar-dim); padding: 4px 10px; font-size: 12px; min-height: 22px; border-top: 1px solid #1b1e23; }
+#status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#docinfo { display: flex; align-items: center; min-width: 0; max-width: 45%; }
 
 /* ---------- dialogs ---------- */
 dialog { border: 0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 40px #0007; }
@@ -181,7 +190,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #help .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
 #help .about .build { color: #999; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
-@media (max-width: 1750px) { .btn .k { display: none; } #file-name { display: none; } }
+@media (max-width: 1750px) { .btn .k { display: none; } }
 </style>
 </head>
 <body class="tool-select">
@@ -204,11 +213,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
     <button class="btn" id="b-redo" title="Redo (Ctrl+Y)">↷ Redo</button>
   </div>
-  <span class="grow"></span>
-  <span id="file-name"></span>
-  <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
-</div>
-<div class="bar bar2" id="bar2">
+  <div class="pair">
   <div class="grp" title="Colour, line width and text size for the current tool or the selected item">
     <span class="cap">Style</span>
     <span id="swatches"></span>
@@ -221,7 +226,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <select class="sig" id="sig-select" title="Signature to place (Space always uses your ★ favourite)"></select>
     <button class="btn" id="b-sigs" title="Add, rename, delete signatures; choose favourite">Manage…</button>
   </div>
-  <span class="grow"></span>
+  </div>
   <div class="grp view">
     <span class="cap">View</span>
     <button class="btn" id="b-zout" title="Zoom out (Ctrl+-)">−</button>
@@ -229,8 +234,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-zin" title="Zoom in (Ctrl++)">+</button>
     <button class="btn" id="b-fitw" title="Fit width (Ctrl+1)">Fit width</button>
     <button class="btn" id="b-fitp" title="Fit page (Ctrl+2)">Fit page</button>
-    <span id="page-label"></span>
   </div>
+  <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
 </div>
 
 <div id="main">
@@ -257,7 +262,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </div>
 <aside id="thumbs"></aside>
 </div>
-<div id="status">Ready.</div>
+<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
 <div id="busy"><span id="busy-text">Working…</span></div>
 

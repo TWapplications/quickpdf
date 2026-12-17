@@ -147,6 +147,7 @@ let toastTimer = null;
 function toast(msg, sub = '', ms = 2200) {          // short banner that fades away by itself
   const el = $('#toast');
   el.innerHTML = esc(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
+  el.style.top = $('#bar1').getBoundingClientRect().bottom + 14 + 'px';   // just under the toolbar, one row or two
   el.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
@@ -556,9 +557,7 @@ function evictFarPages() {
 }
 function updatePageLabel() {
   if (!S.pages.length) return;
-  const cur = currentPage();
-  $('#page-label').textContent = `Page ${cur + 1} / ${S.pages.length}`;
-  updateNav(cur);
+  updateNav(currentPage());
 }
 
 /* ============================== page previews & page navigator ============================== */
@@ -791,7 +790,11 @@ function updateButtons() {
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
-  $('#file-name').textContent = S.fileName ? (S.dirty ? '● ' : '') + S.fileName : '';
+  $('#file-name').textContent = S.fileName || '';
+  $('#file-name').title = S.fileName || '';
+  $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
+  $('#b-save').classList.toggle('dirty', !!S.dirty);
+  $('#b-save').title = S.dirty ? 'Save (Ctrl+S): this file has unsaved changes' : 'Save (Ctrl+S)';
 }
 const itemById = (id) => S.items.find((i) => i.id === id);
 
@@ -1219,13 +1222,18 @@ function setTool(t) {
   const c = S.colors[t];
   $('#cur-color').style.visibility = c ? 'visible' : 'hidden';
   if (c) $('#cur-color').value = c;
+  markSwatch(c);
   renderAllAnnots();
   status(TOOL_TIPS[t]);
 }
 function setColor(c) {
   const sel = S.items.filter((i) => S.selected.has(i.id));
   if (sel.length) { snapshot(); sel.forEach((i) => (i.color = c)); changed(); }
-  if (S.colors[S.tool]) { S.colors[S.tool] = c; $('#cur-color').value = c; }
+  if (S.colors[S.tool]) { S.colors[S.tool] = c; $('#cur-color').value = c; markSwatch(c); }
+}
+function markSwatch(c) {             // ring around the colour the current tool will use
+  c = (c || '').toLowerCase();
+  document.querySelectorAll('#swatches .swatch').forEach((b) => b.classList.toggle('on', b.dataset.c.toLowerCase() === c));
 }
 function applyStyleToSelection() {
   const sel = S.items.filter((i) => S.selected.has(i.id));
@@ -2061,12 +2069,22 @@ const SHAPE_ICONS = {
   cross: ico('<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>'),
   marker: '<svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="9" fill="currentColor"/><text x="12" y="16.3" text-anchor="middle" font-size="12" font-weight="bold" font-family="Arial" fill="#23272e">1</text></svg>',
 };
+const ico16 = (body) => ico(body).replace('width="20" height="20"', 'width="16" height="16"');
+const TOOL_ICONS = {
+  select: ico16('<path d="M5 3l14 8-6 1.6L10 19z"/>'),
+  hand: ico16('<path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.8-2.4L3.5 14a1.6 1.6 0 0 1 2.5-2l2 2"/>'),
+  text: ico16('<polyline points="5,7 5,4 19,4 19,7"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="9" y1="20" x2="15" y2="20"/>'),
+  highlight: ico16('<path d="M14 4l6 6-8 8H6v-6z"/><line x1="3" y1="21" x2="21" y2="21"/>'),
+  signature: ico16('<path d="M3 17c2.5-5 4.5-9 6-9 2 0-1 9 1 9s2.5-5 4-5 0 4 2 4 3-2 5-2"/><line x1="3" y1="21" x2="21" y2="21"/>'),
+  whiteout: ico16('<rect x="4" y="6" width="16" height="12" rx="1.5"/><path d="M8 10h8M8 14h5" stroke-dasharray="2 2"/>'),
+  redact: '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="7" width="18" height="10" rx="1.5" fill="currentColor"/></svg>',
+};
 S.lastShape = 'rect';
 function updateShapesButton(active) {
   const b = $('#b-shapes');
   if (!b) return;
   b.classList.toggle('on', active);
-  b.querySelector('.ico').innerHTML = SHAPE_ICONS[S.lastShape];
+  b.querySelector('.ico').innerHTML = SHAPE_ICONS[S.lastShape].replace('width="20" height="20"', 'width="16" height="16"');
   b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker…';
   document.querySelectorAll('#shapes-menu [data-shape]').forEach((m) => m.classList.toggle('on', m.dataset.shape === S.tool));
 }
@@ -2089,7 +2107,7 @@ function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
     ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker">` +
       `<span class="ico"></span>Shapes<span class="caret">▾</span></button>`
-    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})">${label}<span class="k">${key}</span></button>`).join('');
+    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span>${label}<span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { toggleShapesMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
@@ -2105,7 +2123,7 @@ function buildToolbar() {
   updateShapesButton(false);
   $('#swatches').innerHTML = SWATCHES.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join(' ');
   $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
-  $('#cur-color').oninput = (e) => { if (S.colors[S.tool]) S.colors[S.tool] = e.target.value; };
+  $('#cur-color').oninput = (e) => { if (S.colors[S.tool]) { S.colors[S.tool] = e.target.value; markSwatch(e.target.value); } };
   $('#cur-color').onchange = (e) => setColor(e.target.value);
   $('#i-width').onchange = (e) => { S.width = clamp(+e.target.value || 2, 1, 20); e.target.value = S.width; applyStyleToSelection(); };
   $('#i-size').onchange = (e) => { S.fontSize = clamp(+e.target.value || 12, 5, 96); e.target.value = S.fontSize; applyStyleToSelection(); };
