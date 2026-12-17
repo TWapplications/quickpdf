@@ -11,11 +11,16 @@
  */
 
 /* ============================== constants ============================== */
-const TOOLS = [
+const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
   ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['highlight', 'Highlight', 'G'],
-  ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['underline', 'Underline', 'U'],
-  ['arrow', 'Arrow', 'A'], ['signature', 'Sign', 'S'], ['whiteout', 'Whiteout', 'W'], ['redact', 'Redact', 'X'],
+  ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['whiteout', 'Whiteout', 'W'], ['redact', 'Redact', 'X'],
 ];
+const SHAPES = [
+  ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
+  ['underline', 'Underline', 'U'], ['strike', 'Strikethrough', 'K'], ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
+  ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
+];
+const KEYED_TOOLS = [...TOOLS, ...SHAPES].filter((t) => t[2]);
 const TOOL_TIPS = {
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
@@ -23,19 +28,28 @@ const TOOL_TIPS = {
   highlight: 'Highlight: drag a see-through box over text',
   rect: 'Box: drag an outline (hold Shift for a square)', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
+  strike: 'Strikethrough: drag along the middle of the text',
   arrow: 'Arrow: drag from tail to point (hold Shift to snap to 45°)',
+  bubble: 'Speech bubble: drag a box (or click), then type. Drag the round handle at the tail tip to point it',
+  pen: 'Freehand pen: draw with the mouse',
+  check: 'Tick: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
+  marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
   whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it)',
-  redact: 'Redact: drag a black box. This covers content; use "Redacted copy…" to permanently remove it',
+  redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
 };
 const DEFAULT_COLORS = {
   text: '#000000', highlight: '#ffeb3b', rect: '#e53935', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
-  underline: '#e53935', signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000',
+  underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935',
+  signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000',
 };
 const SWATCHES = ['#000000', '#e53935', '#1e88e5', '#43a047', '#ffeb3b', '#ff9800', '#ec407a', '#8e24aa', '#ffffff'];
 const BOX_KINDS = new Set(['rect', 'ellipse', 'highlight', 'whiteout', 'redact']);
-const LINE_KINDS = new Set(['line', 'arrow', 'underline']);
-const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'signature']);
+const LINE_KINDS = new Set(['line', 'arrow', 'underline', 'strike']);
+const STAMP_KINDS = new Set(['check', 'cross', 'marker']);              // click to place, keep square
+const SQUARE_KINDS = new Set(['signature', ...STAMP_KINDS]);            // resize keeps proportions
+const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen']);
+const STAMP_SIZE = { check: 16, cross: 16, marker: 18 };
 const BASE_MAX_PIXELS = 8e6;     // full-page canvas cap; above this, a sharp "detail" canvas covers the visible part
 const MAX_SCALE = 16;
 const FONT_CSS = 'Helvetica, Arial, sans-serif';
@@ -138,7 +152,17 @@ function textSize(it) {
   return { w, h: lines.length * it.size * LINE_H, lines };
 }
 function bbox(it) {
-  if (BOX_KINDS.has(it.kind) || it.kind === 'signature') return { x: it.x, y: it.y, w: it.w, h: it.h };
+  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind)) return { x: it.x, y: it.y, w: it.w, h: it.h };
+  if (it.kind === 'bubble') {
+    if (it.tx === undefined) return { x: it.x, y: it.y, w: it.w, h: it.h };
+    const x = Math.min(it.x, it.tx), y = Math.min(it.y, it.ty);
+    return { x, y, w: Math.max(it.x + it.w, it.tx) - x, h: Math.max(it.y + it.h, it.ty) - y };
+  }
+  if (it.kind === 'pen') {
+    const xs = it.points.map((p) => p[0]), ys = it.points.map((p) => p[1]);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
   if (LINE_KINDS.has(it.kind)) {
     const x = Math.min(it.x1, it.x2), y = Math.min(it.y1, it.y2);
     return { x, y, w: Math.abs(it.x2 - it.x1), h: Math.abs(it.y2 - it.y1) };
@@ -149,6 +173,77 @@ function bbox(it) {
 function arrowHead(it) {
   const L = Math.max(9, it.width * 4), a = Math.atan2(it.y2 - it.y1, it.x2 - it.x1), d = (150 * Math.PI) / 180;
   return [[it.x2 + L * Math.cos(a + d), it.y2 + L * Math.sin(a + d)], [it.x2 + L * Math.cos(a - d), it.y2 + L * Math.sin(a - d)]];
+}
+// Word-wrap for speech bubbles. Arial has the same letter widths as the Helvetica used in the saved PDF.
+function wrapText(text, size, maxW) {
+  measureCtx.font = `${size}px ${FONT_CSS}`;
+  const fits = (s) => measureCtx.measureText(s).width <= maxW;
+  const out = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const word of para.split(/(\s+)/)) {
+      if (!word) continue;
+      if (fits(line + word)) { line += word; continue; }
+      if (line.trim()) out.push(line.trimEnd());
+      line = /^\s+$/.test(word) ? '' : word;
+      while (line && !fits(line)) {                    // a word longer than the bubble: break it
+        let n = line.length - 1;
+        while (n > 1 && !fits(line.slice(0, n))) n--;
+        out.push(line.slice(0, n)); line = line.slice(n);
+      }
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+const bubblePad = (it) => Math.max(4, it.size * 0.55);
+function bubbleTextHeight(it) {
+  return wrapText(it.text || ' ', it.size, Math.max(10, it.w - 2 * bubblePad(it))).length * it.size * LINE_H + 2 * bubblePad(it);
+}
+// Outline of a speech bubble: rounded box + tail. Returns the pieces both the screen and the PDF draw.
+function bubbleGeom(it) {
+  const { x, y, w, h } = it, r = Math.max(0, Math.min(8, w / 4, h / 4));
+  const g = { r, tail: null };
+  if (it.tx === undefined) return g;
+  const tx = it.tx, ty = it.ty, inset = Math.max(1, it.width);
+  let side = null;
+  if (ty > y + h) side = 'b'; else if (ty < y) side = 't'; else if (tx < x) side = 'l'; else if (tx > x + w) side = 'r';
+  if (!side) return g;
+  const horiz = side === 'b' || side === 't', len = horiz ? w : h;
+  const bw = Math.max(4, Math.min(22, Math.min(w, h) * 0.45, len - 2 * r - 2));
+  if (horiz) {
+    const cx = clamp(tx, x + r + bw / 2, x + w - r - bw / 2), ey = side === 'b' ? y + h : y, dir = side === 'b' ? -1 : 1;
+    g.tail = { b1: [cx - bw / 2, ey], b2: [cx + bw / 2, ey], i1: [cx - bw / 2, ey + dir * inset], i2: [cx + bw / 2, ey + dir * inset], tip: [tx, ty] };
+  } else {
+    const cy = clamp(ty, y + r + bw / 2, y + h - r - bw / 2), ex = side === 'r' ? x + w : x, dir = side === 'r' ? -1 : 1;
+    g.tail = { b1: [ex, cy - bw / 2], b2: [ex, cy + bw / 2], i1: [ex + dir * inset, cy - bw / 2], i2: [ex + dir * inset, cy + bw / 2], tip: [tx, ty] };
+  }
+  return g;
+}
+const CHECK_PTS = [[[0.12, 0.55], [0.4, 0.83], [0.9, 0.17]]];
+const CROSS_PTS = [[[0.18, 0.18], [0.82, 0.82]], [[0.82, 0.18], [0.18, 0.82]]];
+const stampWidth = (it) => Math.max(1, it.w * 0.13);
+const markerFont = (it) => it.h * (it.n >= 100 ? 0.4 : it.n >= 10 ? 0.5 : 0.6);
+function contrastOn(hex) {
+  const [r, g, b] = hexRgb(hex);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 0.6 ? '#000000' : '#ffffff';
+}
+const nextMarkerNumber = () => S.items.reduce((m, i) => (i.kind === 'marker' ? Math.max(m, i.n) : m), 0) + 1;
+// Thin out freehand points (Douglas-Peucker), so drawings stay light.
+function simplify(pts, eps) {
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    let best = -1, bi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const d = distToSeg(pts[i][0], pts[i][1], pts[a][0], pts[a][1], pts[b][0], pts[b][1]);
+      if (d > best) { best = d; bi = i; }
+    }
+    if (best > eps) { keep[bi] = 1; stack.push([a, bi], [bi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]).map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]);
 }
 function defaultSigSize(aspect) {
   let h = 36, w = h * aspect;
@@ -456,19 +551,46 @@ function updatePageLabel() {
 
 /* ============================== drawing annotations (SVG) ============================== */
 function itemSvg(it, z, inline = false) {
-  if (S.editor && S.editor.item && S.editor.item.id === it.id) return '';
+  const editing = S.editor && S.editor.item && S.editor.item.id === it.id;
+  if (editing && it.kind !== 'bubble') return '';
   const k = it.kind, c = esc(it.color);
   switch (k) {
     case 'highlight': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}" fill-opacity="0.5"/>`;
     case 'whiteout': case 'redact': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}"/>`;
     case 'rect': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`;
     case 'ellipse': return `<ellipse cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}" rx="${it.w / 2}" ry="${it.h / 2}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`;
-    case 'line': case 'underline':
+    case 'line': case 'underline': case 'strike':
       return `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round"/>`;
     case 'arrow': {
       const [h1, h2] = arrowHead(it);
       return `<g stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round" fill="none">` +
              `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}"/><polyline points="${h1} ${it.x2},${it.y2} ${h2}"/></g>`;
+    }
+    case 'bubble': {
+      const g = bubbleGeom(it), sw = it.width;
+      let s = `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${g.r}" fill="#fff" stroke="${c}" stroke-width="${sw}"/>`;
+      if (g.tail) {
+        const T = g.tail, P = (p) => `${p[0]},${p[1]}`;
+        s += `<polygon points="${P(T.i1)} ${P(T.b1)} ${P(T.tip)} ${P(T.b2)} ${P(T.i2)}" fill="#fff"/>` +
+             `<polyline points="${P(T.b1)} ${P(T.tip)} ${P(T.b2)}" fill="none" stroke="${c}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
+      }
+      if (!editing && it.text) {
+        const pad = bubblePad(it), lines = wrapText(it.text, it.size, Math.max(10, it.w - 2 * pad));
+        s += `<text font-family="${FONT_CSS}" font-size="${it.size}" fill="#000" xml:space="preserve">` +
+          lines.map((l, i) => `<tspan x="${it.x + pad}" y="${it.y + pad + it.size * BASELINE + i * it.size * LINE_H}">${esc(l) || ' '}</tspan>`).join('') + '</text>';
+      }
+      return s;
+    }
+    case 'pen': {
+      const pts = it.points.length === 1 ? [it.points[0], it.points[0]] : it.points;
+      return `<path d="M${pts.map((p) => p.join(' ')).join('L')}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+    case 'check': case 'cross':
+      return `<path d="${(k === 'check' ? CHECK_PTS : CROSS_PTS).map((s) => 'M' + s.map(([px, py]) => `${it.x + px * it.w} ${it.y + py * it.h}`).join('L')).join('')}" fill="none" stroke="${c}" stroke-width="${stampWidth(it)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    case 'marker': {
+      const fs = markerFont(it);
+      return `<circle cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}" r="${it.w / 2}" fill="${c}"/>` +
+             `<text x="${it.x + it.w / 2}" y="${it.y + it.h / 2 + fs * 0.36}" font-family="${FONT_CSS}" font-weight="bold" font-size="${fs}" text-anchor="middle" fill="${contrastOn(it.color)}">${esc(it.n)}</text>`;
     }
     case 'signature':
       if (it.img) return `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="none"/>`;
@@ -492,7 +614,8 @@ function selectionSvg(it, z) {
   let out = `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
   if (S.selected.size === 1 && S.tool === 'select') {
     const s = 4.5 / z;
-    for (const [hx, hy] of handlesOf(it)) {
+    for (const [hx, hy, round] of handlesOf(it)) {
+      if (round) { out += `<circle cx="${hx}" cy="${hy}" r="${s * 1.1}" fill="#ffca28" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`; continue; }
       out += `<rect x="${hx - s}" y="${hy - s}" width="${2 * s}" height="${2 * s}" fill="#fff" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
     }
   }
@@ -558,6 +681,16 @@ function hitItem(pi, x, y) {
     const b = bbox(it);
     if (LINE_KINDS.has(it.kind)) {
       if (distToSeg(x, y, it.x1, it.y1, it.x2, it.y2) <= tol + it.width / 2) return it;
+    } else if (it.kind === 'pen') {
+      const p = it.points;
+      for (let j = 0; j < p.length; j++) {
+        const q = p[Math.min(j + 1, p.length - 1)];
+        if (distToSeg(x, y, p[j][0], p[j][1], q[0], q[1]) <= tol + it.width / 2) return it;
+      }
+    } else if (it.kind === 'bubble') {
+      if (x >= it.x - tol && x <= it.x + it.w + tol && y >= it.y - tol && y <= it.y + it.h + tol) return it;
+      const T = bubbleGeom(it).tail;
+      if (T && (distToSeg(x, y, ...T.b1, ...T.tip) <= tol || distToSeg(x, y, ...T.b2, ...T.tip) <= tol)) return it;
     } else if (it.kind === 'rect') {
       const inOuter = x >= b.x - tol && x <= b.x + b.w + tol && y >= b.y - tol && y <= b.y + b.h + tol;
       const inInner = x > b.x + tol && x < b.x + b.w - tol && y > b.y + tol && y < b.y + b.h - tol;
@@ -572,8 +705,14 @@ function hitItem(pi, x, y) {
   return null;
 }
 function handlesOf(it) {
-  if (BOX_KINDS.has(it.kind) || it.kind === 'signature')
+  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind))
     return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]];
+  if (it.kind === 'bubble') {
+    const hs = [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]];
+    if (it.tx !== undefined) hs.push([it.tx, it.ty, true]);
+    return hs;
+  }
+  if (it.kind === 'pen') { const b = bbox(it); return [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]; }
   if (LINE_KINDS.has(it.kind)) return [[it.x1, it.y1], [it.x2, it.y2]];
   return [];
 }
@@ -596,7 +735,7 @@ function setBoxFrom(it, ax, ay, bx, by, square) {
   it.x = Math.min(ax, bx); it.y = Math.min(ay, by); it.w = Math.abs(bx - ax); it.h = Math.abs(by - ay);
 }
 function setLineTo(it, ax, ay, bx, by, snap) {
-  if (it.kind === 'underline') by = ay;
+  if (it.kind === 'underline' || it.kind === 'strike') by = ay;
   else if (snap) {
     const d = Math.hypot(bx - ax, by - ay), a = Math.round(Math.atan2(by - ay, bx - ax) / (Math.PI / 4)) * (Math.PI / 4);
     bx = ax + d * Math.cos(a); by = ay + d * Math.sin(a);
@@ -609,19 +748,30 @@ function dragHandle(it, i, x, y, shift, orig) {
     else { setLineTo(it, orig.x2, orig.y2, x, y, shift); [it.x1, it.y1, it.x2, it.y2] = [it.x2, it.y2, it.x1, it.y1]; }
     return;
   }
+  if (it.kind === 'bubble' && i === 4) { it.tx = x; it.ty = y; return; }
+  if (it.kind === 'pen') {                   // stretch the drawing to the new box
+    const ob = bbox(orig), oc = [[ob.x, ob.y], [ob.x + ob.w, ob.y], [ob.x + ob.w, ob.y + ob.h], [ob.x, ob.y + ob.h]][(i + 2) % 4];
+    const nb = {}; setBoxFrom(nb, oc[0], oc[1], x, y, false);
+    it.points = orig.points.map(([px, py]) => [nb.x + (ob.w ? (px - ob.x) / ob.w : 0.5) * nb.w, nb.y + (ob.h ? (py - ob.y) / ob.h : 0.5) * nb.h]);
+    return;
+  }
   const corners = [[orig.x, orig.y], [orig.x + orig.w, orig.y], [orig.x + orig.w, orig.y + orig.h], [orig.x, orig.y + orig.h]];
   const [ox, oy] = corners[(i + 2) % 4];
-  if (it.kind === 'signature') {             // keep proportions
+  if (SQUARE_KINDS.has(it.kind)) {           // keep proportions
     const aspect = orig.w / Math.max(orig.h, 1e-6), w = Math.max(10, Math.abs(x - ox)), h = w / aspect;
     it.x = x >= ox ? ox : ox - w; it.y = y >= oy ? oy : oy - h; it.w = w; it.h = h;
-    it.width = Math.max(1, w / 110);
+    if (it.kind === 'signature') it.width = Math.max(1, w / 110);
     return;
   }
   setBoxFrom(it, ox, oy, x, y, shift && (it.kind === 'rect' || it.kind === 'ellipse'));
 }
 function moveItem(it, orig, dx, dy) {
   if (LINE_KINDS.has(it.kind)) { it.x1 = orig.x1 + dx; it.y1 = orig.y1 + dy; it.x2 = orig.x2 + dx; it.y2 = orig.y2 + dy; }
-  else { it.x = orig.x + dx; it.y = orig.y + dy; }
+  else if (it.kind === 'pen') it.points = orig.points.map(([px, py]) => [px + dx, py + dy]);
+  else {
+    it.x = orig.x + dx; it.y = orig.y + dy;
+    if (it.kind === 'bubble' && orig.tx !== undefined) { it.tx = orig.tx + dx; it.ty = orig.ty + dy; }
+  }
 }
 
 /* ============================== pointer interaction ============================== */
@@ -645,7 +795,7 @@ viewer.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.button !== 0) return;
-  if (S.editor) { commitEditor(); if (S.tool === 'text') return; }
+  if (S.editor) { commitEditor(); if (S.tool === 'text' || S.tool === 'bubble') return; }
   const pg = pageAt(e.clientX, e.clientY);
   if (!pg) { if (S.tool === 'select') { S.selected.clear(); renderAllAnnots(); } return; }
   const [x, y] = toPage(pg, e);
@@ -665,8 +815,9 @@ viewer.addEventListener('pointerdown', (e) => {
     return;
   }
   if (S.tool === 'text') {
+    e.preventDefault();                       // keep the focus in the new text box
     const hit = hitItem(pg.index, x, y);
-    if (hit && hit.kind === 'text') openEditor(pg, hit);
+    if (hit && (hit.kind === 'text' || hit.kind === 'bubble')) openEditor(pg, hit);
     else openEditor(pg, null, x, y - S.fontSize * 0.6);
     return;
   }
@@ -677,9 +828,20 @@ viewer.addEventListener('pointerdown', (e) => {
     S.drag = { type: 'sig', pg, x, y, sig, cx: x, cy: y };
     return;
   }
+  if (STAMP_KINDS.has(S.tool)) {
+    pg.ghost = '';
+    S.drag = { type: 'stamp', pg, x, y, cx: x, cy: y, kind: S.tool };
+    return;
+  }
+  if (S.tool === 'bubble') {
+    const hit = hitItem(pg.index, x, y);
+    if (hit && hit.kind === 'bubble') { e.preventDefault(); openEditor(pg, hit); return; }
+  }
   if (DRAW_TOOLS.has(S.tool)) {
     const base = { id: S.nextId++, page: pg.index, kind: S.tool, color: S.colors[S.tool], width: S.width };
-    const it = BOX_KINDS.has(S.tool) ? { ...base, x, y, w: 0, h: 0 } : { ...base, x1: x, y1: y, x2: x, y2: y };
+    const it = S.tool === 'pen' ? { ...base, points: [[x, y]] }
+      : S.tool === 'bubble' ? { ...base, x, y, w: 0, h: 0, text: '', size: S.fontSize, width: Math.max(1, Math.min(S.width, 4)) }
+      : BOX_KINDS.has(S.tool) ? { ...base, x, y, w: 0, h: 0 } : { ...base, x1: x, y1: y, x2: x, y2: y };
     S.drag = { type: 'draw', it, x, y, pg, before: JSON.stringify(S.items) };
     S.items.push(it);
   }
@@ -693,8 +855,16 @@ viewer.addEventListener('pointermove', (e) => {
   const pg = d.pg || S.pages[d.it?.page];
   if (!pg) return;
   const [x, y] = toPage(pg, e);
-  if (d.type === 'draw') {
-    if (BOX_KINDS.has(d.it.kind)) setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'ellipse'));
+  if (d.type === 'draw' && d.it.kind === 'pen') {
+    const pts = d.it.points, last = pts[pts.length - 1];
+    if (Math.hypot(x - last[0], y - last[1]) >= 1 / S.zoom) { pts.push([x, y]); renderAnnots(pg.index); }
+  } else if (d.type === 'stamp') {
+    d.cx = x; d.cy = y;
+    const s = Math.max(Math.abs(x - d.x), Math.abs(y - d.y));
+    pg.preview = s > 4 / S.zoom ? `<rect x="${x < d.x ? d.x - s : d.x}" y="${y < d.y ? d.y - s : d.y}" width="${s}" height="${s}" fill="none" stroke="#1e88e5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>` : '';
+    renderAnnots(pg.index);
+  } else if (d.type === 'draw') {
+    if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'ellipse'));
     else setLineTo(d.it, d.x, d.y, x, y, e.shiftKey);
     renderAnnots(pg.index);
   } else if (d.type === 'move') {
@@ -717,7 +887,34 @@ viewer.addEventListener('pointerup', (e) => {
   S.drag = null;
   document.body.classList.remove('panning');
   if (!d) return;
-  if (d.type === 'draw') {
+  if (d.type === 'draw' && d.it.kind === 'pen') {
+    const it = d.it;
+    it.points = simplify(it.points, 0.3);
+    pushBefore(d.before);
+    changed();
+  } else if (d.type === 'draw' && d.it.kind === 'bubble') {
+    const it = d.it;
+    if (it.w < 30 / S.zoom || it.h < 16 / S.zoom) { it.w = Math.max(it.w, 150); it.h = Math.max(it.h, 2 * bubblePad(it) + it.size * LINE_H * 2); }
+    it.tx = it.x + Math.min(30, it.w * 0.25); it.ty = it.y + it.h + Math.max(22, it.h * 0.5);
+    pushBefore(d.before);
+    setTool('select');
+    S.selected = new Set([it.id]);
+    changed();
+    openEditor(d.pg, it, undefined, undefined, true);
+    status('Type your note. Then drag the round handle at the tail tip to point it.', 8000);
+  } else if (d.type === 'stamp') {
+    const pg = d.pg;
+    pg.preview = '';
+    let s = Math.max(Math.abs(d.cx - d.x), Math.abs(d.cy - d.y)), x, y;
+    if (s < 6 / S.zoom) { s = STAMP_SIZE[d.kind]; x = d.x - s / 2; y = d.y - s / 2; }
+    else { x = d.cx < d.x ? d.x - s : d.x; y = d.cy < d.y ? d.y - s : d.y; }
+    snapshot();
+    const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s, h: s, color: S.colors[d.kind], width: 2 };
+    if (d.kind === 'marker') it.n = nextMarkerNumber();
+    S.items.push(it);
+    changed();
+    updateGhost(pg, e);
+  } else if (d.type === 'draw') {
     const it = d.it, tiny = 4 / S.zoom;
     const small = BOX_KINDS.has(it.kind) ? (it.w < tiny || it.h < tiny) : Math.hypot(it.x2 - it.x1, it.y2 - it.y1) < tiny;
     if (small) { S.items.pop(); renderAnnots(d.pg.index); return; }
@@ -760,7 +957,12 @@ viewer.addEventListener('dblclick', (e) => {
   if (!pg) return;
   const [x, y] = toPage(pg, e);
   const it = hitItem(pg.index, x, y);
-  if (it && it.kind === 'text') openEditor(pg, it);
+  if (it && (it.kind === 'text' || it.kind === 'bubble')) openEditor(pg, it);
+  else if (it && it.kind === 'marker') {
+    const v = prompt('Number for this marker:', it.n);
+    const n = parseInt(v, 10);
+    if (v !== null && n >= 0 && n !== it.n) { snapshot(); it.n = n; changed(); }
+  }
 });
 
 let lastGhostPage = null;
@@ -776,11 +978,18 @@ function hover(e) {
     }
     viewer.style.cursor = cur;
   } else viewer.style.cursor = '';
-  if (S.tool === 'signature') updateGhost(pg, e);
+  if (S.tool === 'signature' || STAMP_KINDS.has(S.tool)) updateGhost(pg, e);
 }
 function updateGhost(pg, e) {
   if (lastGhostPage && lastGhostPage !== pg) { lastGhostPage.ghost = ''; renderAnnots(lastGhostPage.index); }
   lastGhostPage = pg;
+  if (pg && STAMP_KINDS.has(S.tool)) {
+    const [x, y] = toPage(pg, e), s = STAMP_SIZE[S.tool];
+    const tmp = { kind: S.tool, x: x - s / 2, y: y - s / 2, w: s, h: s, color: S.colors[S.tool], n: nextMarkerNumber() };
+    pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
+    renderAnnots(pg.index);
+    return;
+  }
   const sig = currentSig();
   if (!pg || !sig || S.tool !== 'signature') return;
   const [x, y] = toPage(pg, e);
@@ -805,27 +1014,35 @@ viewer.addEventListener('scroll', () => { scheduleRender(40); updatePageLabel();
 window.addEventListener('resize', () => scheduleRender(80));
 
 /* ============================== text editor ============================== */
-function openEditor(pg, item, x, y) {
+function openEditor(pg, item, x, y, noSnapshot = false) {
   if (S.editor) commitEditor();
   const ta = document.createElement('textarea');
-  ta.className = 'editor';
+  ta.className = 'editor' + (item && item.kind === 'bubble' ? ' in-bubble' : '');
   ta.spellcheck = true;
   const it = item || { id: S.nextId++, page: pg.index, kind: 'text', x, y, text: '', color: S.colors.text, size: S.fontSize };
   ta.value = it.text;
-  S.editor = { ta, item: it, isNew: !item, pg };
+  S.editor = { ta, item: it, isNew: !item, pg, noSnapshot };
   styleEditor();
   pg.el.appendChild(ta);
+  ta.focus({ preventScroll: true });
   renderAnnots(pg.index);
   ta.addEventListener('input', styleEditor);
   ta.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); commitEditor(); viewer.focus(); }
   });
-  ta.addEventListener('blur', () => setTimeout(() => { if (S.editor && S.editor.ta === ta) commitEditor(); }, 0));
+  ta.addEventListener('blur', () => setTimeout(() => { if (S.editor && S.editor.ta === ta && document.activeElement !== ta) commitEditor(); }, 0));
   setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
 }
 function styleEditor() {
   const { ta, item } = S.editor, z = S.zoom;
+  if (item.kind === 'bubble') {
+    const pad = bubblePad(item), need = bubbleTextHeight({ ...item, text: ta.value || ' ' });
+    Object.assign(ta.style, { left: (item.x + pad) * z + 'px', top: (item.y + pad) * z + 'px', fontSize: item.size * z + 'px', color: '#000',
+                              width: (item.w - 2 * pad) * z + 'px', height: (Math.max(item.h, need) - 2 * pad) * z + 'px' });
+    if (need > item.h + 0.5) { item.h = need; renderAnnots(item.page); }      // the bubble grows as you type
+    return;
+  }
   const t = textSize({ ...item, text: ta.value || ' ' });
   Object.assign(ta.style, { left: item.x * z - 1 + 'px', top: item.y * z - 1 + 'px', fontSize: item.size * z + 'px',
                             color: item.color, width: (t.w + item.size) * z + 2 + 'px', height: t.h * z + 2 + 'px' });
@@ -837,6 +1054,15 @@ function commitEditor() {
   const text = ed.ta.value.replace(/\s+$/, '');
   ed.ta.remove();
   const exists = S.items.includes(ed.item);
+  if (ed.item.kind === 'bubble') {                    // a bubble stays even when empty
+    if (text !== ed.item.text) {
+      if (!ed.noSnapshot) snapshot();
+      ed.item.text = text;
+      ed.item.h = Math.max(ed.item.h, bubbleTextHeight(ed.item));
+      changed();
+    } else renderAnnots(ed.pg.index);
+    return;
+  }
   if (!text) {
     if (exists) { snapshot(); S.items = S.items.filter((i) => i !== ed.item); changed(); }
     else renderAnnots(ed.pg.index);
@@ -856,9 +1082,12 @@ function setTool(t) {
   document.body.className = document.body.className.replace(/\btool-\S+/g, '').trim() +
     ` tool-${t === 'select' || t === 'hand' || t === 'text' ? t : 'draw'}`;
   document.querySelectorAll('#tools .btn').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  const isShape = SHAPES.some((s) => s[0] === t);
+  if (isShape) S.lastShape = t;
+  updateShapesButton(isShape);
   if (t !== 'select') S.selected.clear();
-  if (t !== 'signature') clearGhost();
-  else if (S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
+  clearGhost();
+  if ((STAMP_KINDS.has(t) || t === 'signature') && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
   const c = S.colors[t];
   $('#cur-color').style.visibility = c ? 'visible' : 'hidden';
   if (c) $('#cur-color').value = c;
@@ -876,7 +1105,8 @@ function applyStyleToSelection() {
   snapshot();
   for (const i of sel) {
     if (i.kind === 'text') i.size = S.fontSize;
-    else if (i.kind !== 'signature' && !['highlight', 'whiteout', 'redact'].includes(i.kind)) i.width = S.width;
+    else if (i.kind === 'bubble') { i.size = S.fontSize; i.width = Math.min(S.width, 6); i.h = Math.max(i.h, bubbleTextHeight(i)); }
+    else if (!SQUARE_KINDS.has(i.kind) && !['highlight', 'whiteout', 'redact'].includes(i.kind)) i.width = S.width;
   }
   changed();
 }
@@ -1223,7 +1453,52 @@ function itemOps(it, ctx) {
         P.appendBezierCurve(cx + k * rx, cy - ry, cx + rx, cy - k * ry, cx + rx, cy), P.closePath(), P.stroke());
       break;
     }
-    case 'line': case 'underline': case 'arrow':
+    case 'bubble': {
+      const G = bubbleGeom(it), rr = G.r, k = 0.5522847498 * rr, { x, y, w, h } = it;
+      ops.push(P.setFillingRgbColor(1, 1, 1), P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width),
+        P.moveTo(x + rr, y), P.lineTo(x + w - rr, y), P.appendBezierCurve(x + w - rr + k, y, x + w, y + rr - k, x + w, y + rr),
+        P.lineTo(x + w, y + h - rr), P.appendBezierCurve(x + w, y + h - rr + k, x + w - rr + k, y + h, x + w - rr, y + h),
+        P.lineTo(x + rr, y + h), P.appendBezierCurve(x + rr - k, y + h, x, y + h - rr + k, x, y + h - rr),
+        P.lineTo(x, y + rr), P.appendBezierCurve(x, y + rr - k, x + rr - k, y, x + rr, y), P.closePath(), P.fillAndStroke());
+      if (G.tail) {
+        const T = G.tail;
+        poly([T.i1, T.b1, T.tip, T.b2, T.i2]); ops.push(P.closePath(), P.fill());
+        poly([T.b1, T.tip, T.b2]); ops.push(P.stroke());
+      }
+      if (it.text) {
+        const pad = bubblePad(it);
+        ops.push(P.setFillingRgbColor(0, 0, 0), P.beginText(), P.setFontAndSize(ctx.fontName(), it.size));
+        wrapText(it.text, it.size, Math.max(10, it.w - 2 * pad)).forEach((line, i) => {
+          const safe = [...line].map((ch) => (ctx.charset.has(ch.codePointAt(0)) ? ch : '?')).join('');
+          ops.push(P.setTextMatrix(1, 0, 0, -1, x + pad, y + pad + it.size * BASELINE + i * it.size * LINE_H), P.showText(ctx.font.encodeText(safe)));
+        });
+        ops.push(P.endText());
+      }
+      break;
+    }
+    case 'pen':
+      ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width));
+      poly(it.points.length === 1 ? [it.points[0], [it.points[0][0] + 0.01, it.points[0][1]]] : it.points);
+      ops.push(P.stroke());
+      break;
+    case 'check': case 'cross':
+      ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(stampWidth(it)));
+      for (const s of it.kind === 'check' ? CHECK_PTS : CROSS_PTS) poly(s.map(([px, py]) => [it.x + px * it.w, it.y + py * it.h]));
+      ops.push(P.stroke());
+      break;
+    case 'marker': {
+      const k = 0.5522847498, cx = it.x + it.w / 2, cy = it.y + it.h / 2, rr = it.w / 2, fs = markerFont(it), label = String(it.n);
+      ops.push(P.setFillingRgbColor(r, g, b), P.moveTo(cx + rr, cy),
+        P.appendBezierCurve(cx + rr, cy + k * rr, cx + k * rr, cy + rr, cx, cy + rr),
+        P.appendBezierCurve(cx - k * rr, cy + rr, cx - rr, cy + k * rr, cx - rr, cy),
+        P.appendBezierCurve(cx - rr, cy - k * rr, cx - k * rr, cy - rr, cx, cy - rr),
+        P.appendBezierCurve(cx + k * rr, cy - rr, cx + rr, cy - k * rr, cx + rr, cy), P.closePath(), P.fill());
+      const tw = ctx.bold.widthOfTextAtSize(label, fs);
+      ops.push(P.setFillingRgbColor(...hexRgb(contrastOn(it.color))), P.beginText(), P.setFontAndSize(ctx.boldName(), fs),
+        P.setTextMatrix(1, 0, 0, -1, cx - tw / 2, cy + fs * 0.36), P.showText(ctx.bold.encodeText(label)), P.endText());
+      break;
+    }
+    case 'line': case 'underline': case 'strike': case 'arrow':
       ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width));
       poly([[it.x1, it.y1], [it.x2, it.y2]]);
       if (it.kind === 'arrow') { const [h1, h2] = arrowHead(it); poly([h1, [it.x2, it.y2], h2]); }
@@ -1265,11 +1540,13 @@ async function buildPdf({ redacted = false } = {}) {
     throw e;
   }
   const font = await doc.embedFont(P.StandardFonts.Helvetica);
+  const bold = S.items.some((i) => i.kind === 'marker') ? await doc.embedFont(P.StandardFonts.HelveticaBold) : null;
   const charset = new Set(font.getCharacterSet());
   const redactPages = new Set(redacted ? S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact').map((i) => i.page) : []);
   const byPage = new Map();
   for (const it of S.items) {
     if (it.kind === 'text' && !it.text.trim()) continue;
+    if (it.kind === 'pen' && !it.points.length) continue;
     if (!byPage.has(it.page)) byPage.set(it.page, []);
     byPage.get(it.page).push(it);
   }
@@ -1283,10 +1560,11 @@ async function buildPdf({ redacted = false } = {}) {
     const page = pages[pi];
     page.node.normalize();
     const before = contentRefs(page.node).map(refKey);
-    let fontName = null, hl = null;
+    let fontName = null, hl = null, boldName = null;
     const imgNames = {};
     const ctx = {
-      font, charset,
+      font, charset, bold,
+      boldName: () => (boldName ||= page.node.newFontDictionary('QPHelvB', bold.ref)),
       imageName: (key) => (imgNames[key] ||= page.node.newXObject('QPImg', embedded[key].ref)),
       fontName: () => (fontName ||= page.node.newFontDictionary('QPHelv', font.ref)),
       hlState: () => (hl ||= page.node.newExtGState('QPHL', doc.context.register(doc.context.obj({ Type: 'ExtGState', ca: 0.5, CA: 0.5, BM: 'Multiply' })))),
@@ -1527,15 +1805,67 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'PageDown') { e.preventDefault(); goToPage(currentPage() + 1); return; }
   if (e.key === 'PageUp') { e.preventDefault(); goToPage(currentPage() - 1); return; }
   if (e.key === '?') { $('#help').showModal(); return; }
-  const tool = TOOLS.find((t) => t[2].toLowerCase() === k);
-  if (tool && S.pdf) { e.preventDefault(); setTool(tool[0]); }
+  const tool = KEYED_TOOLS.find((t) => t[2].toLowerCase() === k);
+  if (tool && S.pdf) { e.preventDefault(); closeShapesMenu(); setTool(tool[0]); }
 });
+
+/* ============================== Shapes drop-down ============================== */
+const ico = (body) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const SHAPE_ICONS = {
+  rect: ico('<rect x="4" y="6" width="16" height="12" rx="1"/>'),
+  ellipse: ico('<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>'),
+  line: ico('<line x1="5" y1="19" x2="19" y2="5"/>'),
+  arrow: ico('<line x1="5" y1="19" x2="18" y2="6"/><polyline points="10,6 18,6 18,14"/>'),
+  underline: ico('<path d="M8 5v6a4 4 0 0 0 8 0V5"/><line x1="5" y1="20" x2="19" y2="20"/>'),
+  strike: ico('<path d="M16 7.5c-.8-1.6-2.4-2.5-4.3-2.5-2.4 0-4.2 1.4-4.2 3.3 0 1.1.6 2 1.8 2.6M8 16.5c.8 1.6 2.5 2.5 4.4 2.5 2.5 0 4.3-1.4 4.3-3.4 0-.9-.3-1.6-1-2.1"/><line x1="4" y1="12" x2="20" y2="12"/>'),
+  bubble: ico('<path d="M5 5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-9l-4 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'),
+  pen: ico('<path d="M3 17c3-6 5-9 7-8s-1 6 1 7 4-6 6-6 1 5 4 5"/>'),
+  check: ico('<polyline points="4,12.5 9.5,18 20,6"/>'),
+  cross: ico('<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>'),
+  marker: '<svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="9" fill="currentColor"/><text x="12" y="16.3" text-anchor="middle" font-size="12" font-weight="bold" font-family="Arial" fill="#23272e">1</text></svg>',
+};
+S.lastShape = 'rect';
+function updateShapesButton(active) {
+  const b = $('#b-shapes');
+  if (!b) return;
+  b.classList.toggle('on', active);
+  b.querySelector('.ico').innerHTML = SHAPE_ICONS[S.lastShape];
+  b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker…';
+  document.querySelectorAll('#shapes-menu [data-shape]').forEach((m) => m.classList.toggle('on', m.dataset.shape === S.tool));
+}
+function toggleShapesMenu() {
+  const m = $('#shapes-menu');
+  if (m.classList.contains('open')) { closeShapesMenu(); return; }
+  const r = $('#b-shapes').getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 420)) + 'px';
+  m.style.top = r.bottom + 6 + 'px';
+  m.classList.add('open');
+  $('#b-shapes').classList.add('menu-open');
+}
+function closeShapesMenu() { $('#shapes-menu').classList.remove('open'); $('#b-shapes')?.classList.remove('menu-open'); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#shapes-menu, #b-shapes')) closeShapesMenu(); }, true);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#shapes-menu').classList.contains('open')) { closeShapesMenu(); e.stopImmediatePropagation(); } }, true);
+window.addEventListener('blur', closeShapesMenu);
 
 /* ============================== toolbar wiring ============================== */
 function buildToolbar() {
-  $('#tools').innerHTML = TOOLS.map(([id, label, key]) =>
-    `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})">${label}<span class="k">${key}</span></button>`).join('');
-  $('#tools').onclick = (e) => { const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool); };
+  $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
+    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker">` +
+      `<span class="ico"></span>Shapes<span class="caret">▾</span></button>`
+    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})">${label}<span class="k">${key}</span></button>`).join('');
+  $('#tools').onclick = (e) => {
+    if (e.target.closest('#b-shapes')) { toggleShapesMenu(); return; }
+    const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
+  };
+  $('#shapes-menu').innerHTML = SHAPES.map(([id, label, key]) =>
+    `<button data-shape="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${SHAPE_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
+  $('#shapes-menu').onclick = (e) => {
+    const b = e.target.closest('[data-shape]');
+    if (!b) return;
+    closeShapesMenu();
+    if (S.pdf) setTool(b.dataset.shape); else status('Open a PDF first.', 3000);
+  };
+  updateShapesButton(false);
   $('#swatches').innerHTML = SWATCHES.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join(' ');
   $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
   $('#cur-color').oninput = (e) => { if (S.colors[S.tool]) S.colors[S.tool] = e.target.value; };

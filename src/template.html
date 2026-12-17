@@ -68,6 +68,24 @@ body.tool-draw .page { cursor: crosshair; }
 .editor { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(255,255,255,.35);
           outline: none; resize: none; overflow: hidden; padding: 0; margin: 0; white-space: pre; line-height: 1.2;
           font-family: Helvetica, Arial, sans-serif; min-width: 30px; }
+.editor.in-bubble { white-space: pre-wrap; word-wrap: break-word; background: transparent; border-color: #1e88e5aa; min-width: 0; }
+/* ---------- Shapes drop-down ---------- */
+.shapes-btn .ico { display: inline-flex; vertical-align: -5px; margin-right: 5px; }
+.shapes-btn .caret { margin-left: 5px; font-size: 10px; color: var(--bar-dim); }
+.shapes-btn.on .caret { color: #dfe8ff; }
+.shapes-btn.menu-open { background: #3a404a; }
+#shapes-menu { position: fixed; z-index: 70; display: none; grid-template-columns: 1fr 1fr; gap: 2px; width: 410px;
+               background: #2d323a; border: 1px solid #4a515d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px #0008; }
+#shapes-menu.open { display: grid; }
+#shapes-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0;
+                      border-radius: 7px; padding: 7px 9px; cursor: pointer; text-align: left; font: inherit; }
+#shapes-menu button:hover { background: #3a404a; }
+#shapes-menu button.on { background: var(--accent); color: #fff; }
+#shapes-menu .ico { display: inline-flex; color: #cfd6e0; }
+#shapes-menu button.on .ico { color: #fff; }
+#shapes-menu .name { flex: 1; }
+#shapes-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
+#shapes-menu button.on .key { color: #dfe8ff; border-color: #ffffff66; }
 
 /* ---------- empty state ---------- */
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
@@ -228,8 +246,14 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
     <tr><td>T</td><td>Text: click and type. Esc or click elsewhere to finish</td></tr>
     <tr><td>G</td><td>Highlight (see-through box)</td></tr>
+    <tr><td>Shapes ▾</td><td>All shapes are in the Shapes menu, or use these keys:</td></tr>
     <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle)</td></tr>
-    <tr><td>L / U / A</td><td>Line / underline / arrow (Shift = snap to 45°)</td></tr>
+    <tr><td>L / A</td><td>Line / arrow (Shift = snap to 45°)</td></tr>
+    <tr><td>U / K</td><td>Underline / strikethrough</td></tr>
+    <tr><td>B</td><td>Speech bubble: drag (or click), type, then drag the round handle to point the tail</td></tr>
+    <tr><td>P</td><td>Freehand pen</td></tr>
+    <tr><td>Y / N</td><td>Tick / cross: click to stamp, drag to size</td></tr>
+    <tr><td>M</td><td>Numbered marker: 1, 2, 3… (double-click one to change its number)</td></tr>
     <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
     <tr><td>S</td><td>Signature tool with the signature chosen in the toolbar</td></tr>
     <tr><td></td><td>New signatures can be drawn, typed in a handwriting font, or uploaded from a picture (Signature → Manage… → New…)</td></tr>
@@ -242,6 +266,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <span class="grow"></span><button class="primary" id="help-close">Close</button></div>
 </dialog>
 
+<div id="shapes-menu" role="menu"></div>
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
 {{RESOURCES}}
