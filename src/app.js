@@ -385,12 +385,22 @@ async function buildPages() {
   }
   layoutPages();
 }
+// Each page box is a whole number of SCREEN pixels (not CSS pixels), so the page image can be drawn
+// exactly 1:1 with the screen. Any stretching, even by one pixel, makes text look soft.
 function layoutPages() {
+  const dpr = window.devicePixelRatio || 1;
   for (const pg of S.pages) {
-    pg.el.style.width = Math.round(pg.w * S.zoom) + 'px';
-    pg.el.style.height = Math.round(pg.h * S.zoom) + 'px';
+    pg.devW = Math.max(1, Math.round(pg.w * S.zoom * dpr));
+    pg.devH = Math.max(1, Math.round(pg.h * S.zoom * dpr));
+    pg.el.style.width = pg.devW / dpr + 'px';
+    pg.el.style.height = pg.devH / dpr + 'px';
   }
 }
+let lastDpr = window.devicePixelRatio || 1;
+window.addEventListener('resize', () => {        // moved to another screen, or browser zoom changed
+  const d = window.devicePixelRatio || 1;
+  if (d !== lastDpr) { lastDpr = d; layoutPages(); }
+});
 function setZoom(z, anchor = null) {
   if (!S.pages.length) return;
   z = clamp(z, 0.1, 12);
@@ -548,7 +558,8 @@ function nextRenderJob() {
   for (const pg of near) {
     const cap = Math.sqrt(BASE_MAX_PIXELS / (pg.w * pg.h));
     const want = Math.min(target, cap);
-    if (pg.baseScale < want * 0.97 || pg.baseScale > want * 2.5) return () => renderBase(pg, want, target <= cap);
+    // redraw unless the image already matches the screen exactly (a bigger image shrunk down looks soft too)
+    if (Math.abs(pg.baseScale - want) > want * 1e-3 || (target <= cap && pg.base && pg.base.width !== pg.devW)) return () => renderBase(pg, want, target <= cap);
     if (target <= cap && pg.detail) { pg.detail.remove(); pg.detail = null; pg.detailScale = 0; pg.detailRect = null; }
     if (target > cap) {
       const vis = visibleRectFor(pg);
@@ -562,11 +573,20 @@ function nextRenderJob() {
   return null;
 }
 async function renderBase(pg, scale, dropDetail) {
-  const vp = pg.proxy.getViewport({ scale });
   const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
+  let vp, transform = null;
+  if (dropDetail && pg.devW) {             // normal case: exactly the page box's screen pixels
+    c.width = pg.devW; c.height = pg.devH;
+    vp = pg.proxy.getViewport({ scale: pg.devW / pg.w });
+    transform = [1, 0, 0, (pg.devH / pg.h) / (pg.devW / pg.w), 0, 0];
+  } else {                                 // very high zoom: capped size, the detail canvas does the sharp part
+    vp = pg.proxy.getViewport({ scale });
+    c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
+  }
   c.className = 'base';
-  await pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp, annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
+  // opaque canvas: the page is white anyway, and this lets the browser use its sharpest text smoothing
+  await pg.proxy.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp, transform,
+                          annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
   if (pg.base) pg.base.replaceWith(c); else pg.el.prepend(c);
   pg.base = c; pg.baseScale = scale;
   if (dropDetail && pg.detail) { pg.detail.remove(); pg.detail = null; pg.detailScale = 0; pg.detailRect = null; }
@@ -579,7 +599,7 @@ async function renderDetail(pg, scale, vis) {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.ceil(r.w * scale)); c.height = Math.max(1, Math.ceil(r.h * scale));
   c.className = 'detail';
-  await pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: [1, 0, 0, 1, -r.x * scale, -r.y * scale],
+  await pg.proxy.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp, transform: [1, 0, 0, 1, -r.x * scale, -r.y * scale],
                           annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
   Object.assign(c.style, { left: (r.x / pg.w) * 100 + '%', top: (r.y / pg.h) * 100 + '%',
                            width: (c.width / scale / pg.w) * 100 + '%', height: (c.height / scale / pg.h) * 100 + '%' });
