@@ -109,6 +109,23 @@ body.thumbs-on #pagenav { right: 186px; }
 .page svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
 .page svg.hl { mix-blend-mode: multiply; pointer-events: none; }
 .page svg.ann { pointer-events: none; }
+/* selectable text (pdf.js text layer, trimmed from pdf_viewer.css) */
+#pages { --scale-round-x: 1px; --scale-round-y: 1px; --total-scale-factor: 1; }
+.textLayer { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: clip; line-height: 1; text-align: initial;
+             letter-spacing: normal; word-spacing: normal; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 1;
+             --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.textLayer .markedContent { display: contents; }
+.textLayer span[role="img"] { user-select: none; cursor: default; }
+.textLayer ::selection { background: rgb(30 100 255 / 0.28); color: transparent; }
+.textLayer br::selection { background: transparent; }
+.textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
+.textLayer.selecting .endOfContent { top: 0; }
+body.over-item .textLayer :is(span, br), body.panning .textLayer :is(span, br) { cursor: inherit; }
+body:not(.tool-select) .textLayer, body:not(.tool-select) .textLayer :is(span, br) { pointer-events: none; user-select: none; cursor: inherit; }
 .page .num-badge { position: absolute; right: 6px; bottom: 4px; font-size: 11px; color: #9aa; pointer-events: none; }
 body.tool-hand #viewer, body.panning #viewer { cursor: grab; }
 body.panning #viewer { cursor: grabbing; }
@@ -123,6 +140,14 @@ body.tool-draw .page { cursor: crosshair; }
 .shapes-btn .caret { margin-left: 5px; font-size: 10px; color: var(--bar-dim); }
 .shapes-btn.on .caret { color: #dfe8ff; }
 .shapes-btn.menu-open { background: #3a404a; }
+#stamp-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 210px; padding: 6px;
+              background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
+#stamp-menu.open { display: flex; }
+#stamp-menu button { display: flex; align-items: center; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer; font: inherit; text-align: left; }
+#stamp-menu button:hover { background: #3a404a; }
+#stamp-menu button.on { background: #2f3d55; outline: 1px solid var(--accent); }
+#stamp-menu .stamp-chip { display: inline-block; padding: 2px 9px; border: 2.5px solid #ef5350; border-radius: 5px; color: #ef5350; font-weight: 800; letter-spacing: .04em; font-size: 13px; }
+#stamp-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #sig-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 290px; max-height: 70vh; overflow-y: auto; padding: 6px;
             background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; color-scheme: dark; scrollbar-width: thin; }
 #sig-menu.open { display: flex; }
@@ -420,7 +445,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>S / Sign ▾</td><td>Last used signature. The Sign ▾ menu picks another one or adds a new one (drawn, typed in a handwriting font, or a picture)</td></tr>
     <tr><td>W / X</td><td>Whiteout / black Redact box. These only cover: use "Save redacted…" to really remove what's underneath</td></tr>
     <tr><td>Page Up / Down</td><td>Previous / next page. The box at the bottom right also has ◀ ▶, a page number you can type, and the page previews button</td></tr>
-    <tr><td>C</td><td>Stamp (COPY, PAID…) on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
+    <tr><td>C</td><td>Stamp. Stamp ▾ picks COPY, RECEIVED, PAID or your own. Put it on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
@@ -432,6 +457,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 
 <div id="shapes-menu" role="menu"></div>
 <div id="sig-menu" role="menu"></div>
+<div id="stamp-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 

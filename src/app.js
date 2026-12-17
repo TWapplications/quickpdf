@@ -34,7 +34,7 @@ const TOOL_TIPS = {
   pen: 'Freehand pen: draw with the mouse',
   check: 'Tick: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
   marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
-  stamp: 'Stamp (COPY, PAID…): click to place, or drag to size it. Double-click a stamp to change its wording, size or pages',
+  stamp: 'Stamp: click to place, or drag to size it. Stamp ▾ picks COPY, RECEIVED, PAID or your own. Double-click a stamp to change it',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
   whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it)',
   redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
@@ -248,7 +248,11 @@ const stampSizeFor = (kind) => (kind === 'stamp' ? stampDefaultH() : STAMP_SIZE[
 const stampLabel = (it) => it.label || 'COPY';
 function stampUnits(label) { measureCtx.font = 'bold 100px Helvetica, Arial, sans-serif'; return measureCtx.measureText(label).width / 100; }
 const stampAspect = (label) => stampUnits(label) * STAMP_FS + 2 * STAMP_PAD;
-const stampKindAspect = (kind) => (kind === 'stamp' ? stampAspect('COPY') : 1);
+const STAMP_WORDS = ['COPY', 'RECEIVED', 'PAID'];
+const STAMP_WORD_KEY = 'quickpdf.stampWord.v1';
+const stampWord = () => localStorage.getItem(STAMP_WORD_KEY) || 'COPY';   // wording for new stamps (Stamp ▾ menu)
+function setStampWord(w) { try { localStorage.setItem(STAMP_WORD_KEY, w); } catch (e) { /* ignore */ } updateStampButton(); }
+const stampKindAspect = (kind) => (kind === 'stamp' ? stampAspect(stampWord()) : 1);
 function roundRectPath(x, y, w, h, r) {        // [svg path, list of pdf-lib ops builder]
   return `M${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h - r}Q${x + w} ${y + h} ${x + w - r} ${y + h}H${x + r}Q${x} ${y + h} ${x} ${y + h - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`;
 }
@@ -309,6 +313,7 @@ $('#stamp-form').addEventListener('submit', (e) => {
   }
   if (dlg.dataset.isNew) try { localStorage.setItem(STAMP_SCOPE_KEY, JSON.stringify({ scope, list: $('#st-list').value })); } catch (err) { /* ignore */ }
   if (stampDialog.size) { setStampDefaultH(stampDialog.size); renderSettingsStamp(); }
+  if (dlg.dataset.isNew) setStampWord(label);          // the next stamp uses the same wording
   applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size);
 });
 function applyStamp(it, label, pages, takeSnapshot, newH = null) {
@@ -457,6 +462,7 @@ function contentRefs(node) {
 
 /* ============================== page layout & rendering ============================== */
 async function buildPages() {
+  textQueue.clear();
   pagesEl.innerHTML = '';
   S.pages = [];
   const proxies = [];
@@ -485,6 +491,7 @@ async function buildPages() {
 // exactly 1:1 with the screen. Any stretching, even by one pixel, makes text look soft.
 function layoutPages() {
   const dpr = window.devicePixelRatio || 1;
+  pagesEl.style.setProperty('--total-scale-factor', S.zoom);         // the text layers follow the zoom by themselves
   for (const pg of S.pages) {
     pg.devW = Math.max(1, Math.round(pg.w * S.zoom * dpr));
     pg.devH = Math.max(1, Math.round(pg.h * S.zoom * dpr));
@@ -686,6 +693,7 @@ async function renderBase(pg, scale, dropDetail) {
                           annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
   if (pg.base) pg.base.replaceWith(c); else pg.el.prepend(c);
   pg.base = c; pg.baseScale = scale;
+  queueTextLayer(pg);
   if (dropDetail && pg.detail) { pg.detail.remove(); pg.detail = null; pg.detailScale = 0; pg.detailRect = null; }
 }
 async function renderDetail(pg, scale, vis) {
@@ -710,8 +718,37 @@ function evictFarPages() {
     if (r.bottom < v.top - 3 * v.height || r.top > v.bottom + 3 * v.height) {
       if (pg.base) { pg.base.remove(); pg.base = null; pg.baseScale = 0; }
       if (pg.detail) { pg.detail.remove(); pg.detail = null; pg.detailScale = 0; pg.detailRect = null; }
+      if (pg.text && !pg.el.contains(window.getSelection()?.anchorNode)) { pg.text.remove(); pg.text = null; }
     }
   }
+}
+// Selectable text: an invisible layer of the page's words over the picture, built once per page (at zoom 1;
+// CSS scales it), only for pages near the screen and only when the page drawing is idle.
+const textQueue = new Set();
+let textBusy = false;
+function queueTextLayer(pg) { if (!pg.text) { textQueue.add(pg); pumpTextLayers(); } }
+async function pumpTextLayers() {
+  if (textBusy) return;
+  textBusy = true;
+  const token = S.docToken;
+  try {
+    while (textQueue.size && token === S.docToken) {
+      if (rendering || S.drag) { await sleep(60); continue; }
+      const pg = textQueue.values().next().value;
+      textQueue.delete(pg);
+      if (pg.text || !pg.base) continue;
+      const div = document.createElement('div');
+      div.className = 'textLayer';
+      try {
+        const tl = new S.pdfjs.TextLayer({ textContentSource: pg.proxy.streamTextContent(), container: div, viewport: pg.proxy.getViewport({ scale: 1 }) });
+        await tl.render();
+      } catch (e) { if (token === S.docToken) console.warn('text layer', e); continue; }
+      if (token !== S.docToken || pg.text) continue;
+      pg.text = div;
+      pg.el.appendChild(div);
+      await sleep(0);
+    }
+  } finally { textBusy = false; }
 }
 function updatePageLabel() {
   if (!S.pages.length) return;
@@ -1096,6 +1133,16 @@ viewer.addEventListener('pointerdown', (e) => {
   const pg = pageAt(e.clientX, e.clientY);
   if (!pg) { if (S.tool === 'select') { S.selected.clear(); renderAllAnnots(); } return; }
   const [x, y] = toPage(pg, e);
+  if (S.tool === 'select') {
+    const h = hitHandle(pg.index, x, y), it = h ? null : hitItem(pg.index, x, y);
+    if (!h && !it) {                          // nothing of ours here: let the browser select the page's text
+      if (S.selected.size) { S.selected.clear(); renderAllAnnots(); }
+      if (!e.target.closest('.textLayer')) { viewer.focus({ preventScroll: true }); window.getSelection()?.removeAllRanges(); }
+      return;
+    }
+    e.preventDefault();                       // moving/resizing an item: no text selection
+    window.getSelection()?.removeAllRanges();
+  }
   viewer.setPointerCapture(e.pointerId);
   viewer.focus({ preventScroll: true });
 
@@ -1103,7 +1150,6 @@ viewer.addEventListener('pointerdown', (e) => {
     const h = hitHandle(pg.index, x, y);
     if (h) { S.drag = { type: 'resize', it: h.it, i: h.i, orig: { ...h.it }, before: JSON.stringify(S.items) }; return; }
     const it = hitItem(pg.index, x, y);
-    if (!it) { S.selected.clear(); renderAllAnnots(); return; }
     if (e.shiftKey) { S.selected.has(it.id) ? S.selected.delete(it.id) : S.selected.add(it.id); }
     else if (!S.selected.has(it.id)) S.selected = new Set([it.id]);
     const sel = S.items.filter((i) => S.selected.has(i.id));
@@ -1209,7 +1255,7 @@ viewer.addEventListener('pointerup', (e) => {
     snapshot();
     const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
     if (d.kind === 'marker') it.n = nextMarkerNumber();
-    if (d.kind === 'stamp') it.label = 'COPY';
+    if (d.kind === 'stamp') it.label = stampWord();
     S.items.push(it);
     changed();
     if (d.kind === 'stamp' && S.pages.length > 1) { S.drag = null; stampDialog(it, true); }
@@ -1279,6 +1325,7 @@ function hover(e) {
       else if (hitItem(pg.index, x, y)) cur = 'move';
     }
     viewer.style.cursor = cur;
+    if (!S.drag) document.body.classList.toggle('over-item', !!cur);    // the text I-beam only where there's no item
   } else viewer.style.cursor = '';
   if (S.tool === 'signature' || STAMP_KINDS.has(S.tool)) updateGhost(pg, e);
 }
@@ -1287,7 +1334,7 @@ function updateGhost(pg, e) {
   lastGhostPage = pg;
   if (pg && STAMP_KINDS.has(S.tool)) {
     const [x, y] = toPage(pg, e), s = stampSizeFor(S.tool), w = s * stampKindAspect(S.tool);
-    const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(), label: 'COPY' };
+    const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(), label: stampWord() };
     pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
     renderAnnots(pg.index);
     return;
@@ -1478,6 +1525,37 @@ $('#sig-menu').onclick = async (e) => {
 };
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#sig-menu, #b-sign')) closeSigMenu(); }, true);
 window.addEventListener('blur', () => closeSigMenu());
+function updateStampButton() {
+  const b = $('#b-stamp');
+  if (b) b.title = `Stamp: ${stampWord()} (click to choose COPY, RECEIVED, PAID or your own wording; C = last used)`;
+}
+function toggleStampMenu() {
+  const m = $('#stamp-menu');
+  if (m.classList.contains('open')) { closeStampMenu(); return; }
+  const cur = stampWord(), words = STAMP_WORDS.includes(cur) ? STAMP_WORDS : [...STAMP_WORDS, cur];
+  m.innerHTML = words.map((w) => `<button data-w="${esc(w)}" class="${w === cur ? 'on' : ''}"><span class="stamp-chip">${esc(w)}</span></button>`).join('') +
+    '<div class="sep"></div><button data-act="other"><span class="name">Other wording…</span></button>';
+  const r = $('#b-stamp').getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 220)) + 'px';
+  m.style.top = r.bottom + 6 + 'px';
+  m.classList.add('open'); $('#b-stamp').classList.add('menu-open');
+}
+function closeStampMenu() { $('#stamp-menu').classList.remove('open'); $('#b-stamp')?.classList.remove('menu-open'); }
+$('#stamp-menu').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  closeStampMenu();
+  let w = b.dataset.w;
+  if (b.dataset.act === 'other') {
+    const v = prompt('Stamp wording (for example ORIGINAL, DUPLICATE, APPROVED):', '');
+    w = (v || '').trim().toUpperCase().slice(0, 30);
+    if (!w) return;
+  }
+  setStampWord(w);
+  if (S.pdf) { setTool('stamp'); viewer.focus(); } else status('Open a PDF first.', 3000);
+};
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#stamp-menu, #b-stamp')) closeStampMenu(); }, true);
+window.addEventListener('blur', () => closeStampMenu());
 function openSigManager() { renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); }
 function drawSigPreview(canvas, sig, color = '#0d2a8a') {
   const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height;
@@ -2351,13 +2429,17 @@ function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
     ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker">` +
       `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
+    : id === 'stamp'
+    ? `<button class="btn shapes-btn" data-tool="stamp" id="b-stamp" title="Stamps: choose COPY, RECEIVED, PAID or your own wording (C = last used)">` +
+      `<span class="ico">${TOOL_ICONS.stamp}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
     : id === 'signature'
     ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign" title="Signatures: pick one to place, or add a new one (Space = your ★ favourite, S = last used)">` +
       `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
     : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
-    if (e.target.closest('#b-sign')) { toggleSigMenu(); return; }
+    if (e.target.closest('#b-sign')) { closeStampMenu(); toggleSigMenu(); return; }
+    if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
   };
   $('#shapes-menu').innerHTML = SHAPES.map(([id, label, key]) =>
@@ -2534,7 +2616,7 @@ async function closeListFile(i) {
 function closeDocument() {                    // the last tab was closed: back to the start screen
   ++S.docToken;
   if (S.editor) commitEditor();
-  thumbObserver?.disconnect(); thumbQueue.clear(); thumbsEl.innerHTML = '';
+  thumbObserver?.disconnect(); thumbQueue.clear(); thumbsEl.innerHTML = ''; textQueue.clear();
   if (S.pdf) closeDoc(S.pdf);
   Object.assign(S, { pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
@@ -2575,6 +2657,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
 
 (async function start() {
   buildToolbar();
+  updateStampButton();
   setTool('select');
   updateButtons();
   loadSigs();
