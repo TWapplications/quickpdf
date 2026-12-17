@@ -147,7 +147,7 @@ let toastTimer = null;
 function toast(msg, sub = '', ms = 2200) {          // short banner that fades away by itself
   const el = $('#toast');
   el.innerHTML = esc(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
-  el.style.top = $('#bar1').getBoundingClientRect().bottom + 14 + 'px';   // just under the toolbar, one row or two
+  el.style.top = $('#main').getBoundingClientRect().top + 14 + 'px';   // just under the toolbar (and file tabs)
   el.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
@@ -858,6 +858,7 @@ function updateTitle() {
   $('#file-name').title = S.fileName || '';
   $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
   $('#b-save').classList.toggle('dirty', !!S.dirty);
+  if (S.list?.length > 1) updateFileSwitcher();
   $('#b-save').title = S.dirty ? 'Save (Ctrl+S): this file has unsaved changes' : 'Save (Ctrl+S)';
 }
 const itemById = (id) => S.items.find((i) => i.id === id);
@@ -2308,21 +2309,47 @@ async function addLaunchedFiles(handles) {    // files opened from Explorer
   updateFileSwitcher();
   if (!fresh.length) return;
   if (!S.dirty) { await openEntry(firstNew); return; }       // nothing unsaved: go straight to the new file
-  toast(`Added ${fresh.length} file${fresh.length === 1 ? '' : 's'}`, 'switch files at the bottom right (Ctrl+PgDn)', 3500);
+  toast(`Added ${fresh.length} file${fresh.length === 1 ? '' : 's'}`, 'see the tabs above the page', 3500);
 }
 function nextFile(dir = 1) {
   if (S.list.length < 2) return;
   const i = S.listIdx + dir;
   if (i >= 0 && i < S.list.length) openEntry(i);
 }
-function updateFileSwitcher() {
-  const n = S.list.length, i = S.listIdx;
-  $('#filesw').classList.toggle('on', n > 1);
-  if (n < 2) { closeFilesMenu(); return; }
-  $('#fs-label').textContent = `File ${i + 1} of ${n}`;
-  $('#fs-prev').disabled = i <= 0; $('#fs-next').disabled = i >= n - 1;
-  if ($('#files-menu').classList.contains('open')) buildFilesMenu();
+function updateFileSwitcher() {             // the file tabs
+  const n = S.list.length, el = $('#tabs');
+  el.classList.toggle('on', n > 1);
+  if (n < 2) { el.innerHTML = ''; return; }
+  el.innerHTML = S.list.map((e, i) => {
+    const cur = i === S.listIdx, mark = cur && S.dirty ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
+    return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}<span class="nm">${esc(e.name)}</span>` +
+           `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)">×</button></div>`;
+  }).join('') + `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>`;
+  el.querySelector('.tab.cur')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
+async function closeListFile(i) {
+  const e = S.list[i];
+  if (!e) return;
+  if (i === S.listIdx) {
+    if (S.dirty && !confirm(`Close ${e.name} without saving your changes?`)) return;
+    S.dirty = false;
+    S.list.splice(i, 1);
+    S.listIdx = -1;
+    await openEntry(Math.min(i, S.list.length - 1));
+  } else {
+    S.list.splice(i, 1);
+    if (i < S.listIdx) S.listIdx--;
+    updateFileSwitcher();
+  }
+}
+$('#tabs').addEventListener('click', (e) => {
+  const x = e.target.closest('[data-close]');
+  if (x) { closeListFile(+x.dataset.close); return; }
+  const t = e.target.closest('.tab');
+  if (t && +t.dataset.i !== S.listIdx) openEntry(+t.dataset.i);
+});
+$('#tabs').addEventListener('auxclick', (e) => { const t = e.target.closest('.tab'); if (t && e.button === 1) { e.preventDefault(); closeListFile(+t.dataset.i); } });
+$('#tabs').addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // no autoscroll on middle-click
 function markListSaved() {                  // called after a save: tick it off, follow a Save as
   const e = S.list[S.listIdx];
   if (!e) return;
@@ -2331,21 +2358,6 @@ function markListSaved() {                  // called after a save: tick it off,
   e.name = S.fileName || e.name;
   updateFileSwitcher();
 }
-function buildFilesMenu() {
-  $('#files-menu').innerHTML = S.list.map((e, i) =>
-    `<button data-i="${i}" class="${i === S.listIdx ? 'on' : ''}"><span class="tick">${e.saved ? '✓' : ''}</span>${esc(e.name)}</button>`).join('');
-}
-function closeFilesMenu() { $('#files-menu').classList.remove('open'); }
-$('#fs-prev').onclick = () => nextFile(-1);
-$('#fs-next').onclick = () => nextFile(1);
-$('#fs-label').onclick = () => {
-  const m = $('#files-menu');
-  if (m.classList.contains('open')) return closeFilesMenu();
-  buildFilesMenu(); m.classList.add('open');
-  m.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
-};
-$('#files-menu').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) { closeFilesMenu(); if (+b.dataset.i !== S.listIdx) openEntry(+b.dataset.i); } };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#files-menu, #fs-label')) closeFilesMenu(); }, true);
 
 function showSplash() { if (!S.pdf && !S.launching) $('#empty').classList.add('show'); }
 function hideSplash() { $('#empty').classList.remove('show'); }
@@ -2373,4 +2385,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, addFolder, loadFolders, save };
+window.QuickPDF = { S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
