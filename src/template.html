@@ -65,6 +65,10 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 /* ---------- page previews ---------- */
 #thumbs { display: none; width: 164px; flex: none; overflow-y: auto; background: #262a31; border-left: 1px solid #1b1e23; padding: 12px 0 60px; }
 body.thumbs-on #thumbs { display: block; }
+/* dark scrollbars to match the app (Edge/Windows draws light ones otherwise) */
+#viewer, #thumbs { color-scheme: dark; }
+#thumbs { scrollbar-width: thin; scrollbar-color: #555c67 transparent; }
+#viewer { scrollbar-color: #6a7079 #45494d; }
 .thumb { width: 124px; margin: 0 auto 10px; cursor: pointer; text-align: center; }
 .thumb .pv { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 1px 3px #0008; outline: 2px solid transparent; outline-offset: 2px; border-radius: 1px; }
 .thumb .pv canvas { display: block; width: 100%; height: 100%; }
