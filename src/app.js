@@ -50,6 +50,7 @@ const S = {
   fileName: null, fileHandle: null, baseBytes: null,
   colors: { ...DEFAULT_COLORS }, width: 2, fontSize: 12,
   sigs: { fav: null, items: [] }, activeSig: null,
+  images: {},            // picture signatures in use: key -> PNG data URL (items refer to them by key)
   drag: null, editor: null, mouse: null, nextId: 1, docToken: 0,
 };
 const $ = (s) => document.querySelector(s);
@@ -102,6 +103,24 @@ function docParams(bytes) {
 
 /* ============================== small helpers ============================== */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function dataUrlBytes(url) {
+  const bin = atob(url.slice(url.indexOf(',') + 1)), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToBase64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+const imgUrls = new Map();             // short blob: URLs for the screen, so redrawing stays fast
+function imgHref(key) {
+  if (!imgUrls.has(key)) {
+    if (!S.images[key]) return '';
+    imgUrls.set(key, URL.createObjectURL(new Blob([dataUrlBytes(S.images[key])], { type: 'image/png' })));
+  }
+  return imgUrls.get(key);
+}
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 let statusTimer = null;
@@ -157,7 +176,7 @@ async function openFile(file, handle = null) {
         const res = await liftLayer(bytes, JSON.parse(custom));
         if (res) {
           closeDoc(pdf);
-          bytes = res.bytes; items = res.items;
+          bytes = res.bytes; items = res.items; Object.assign(S.images, res.images);
           pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
         }
       } catch (e) { console.warn('Could not restore annotations as editable', e); }
@@ -200,8 +219,32 @@ async function liftLayer(bytes, meta) {
     page.node.set(P.PDFName.of('Contents'), doc.context.obj(keep));
     drop.forEach((r) => doc.context.delete(r));
   }
-  doc.getInfoDict().delete(P.PDFName.of(META_KEY));
-  return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items };
+  for (const [page] of plan) {           // our signature pictures, so a resave does not add another copy
+    const xo = page.node.Resources()?.lookup(P.PDFName.of('XObject'));
+    if (!(xo instanceof P.PDFDict)) continue;
+    for (const [name, ref] of xo.entries()) {
+      if (!name.asString().replace(/^\//, '').startsWith('QPImg')) continue;
+      xo.delete(name);
+      if (!(ref instanceof P.PDFRef)) continue;
+      const mask = doc.context.lookup(ref)?.dict?.get(P.PDFName.of('SMask'));
+      if (mask instanceof P.PDFRef) doc.context.delete(mask);
+      doc.context.delete(ref);
+    }
+  }
+  const info = doc.getInfoDict(), images = {};
+  const imgRef = doc.catalog.get(P.PDFName.of(META_KEY + 'Images'));
+  const imgDict = imgRef ? doc.context.lookup(imgRef) : null;
+  if (imgDict instanceof P.PDFDict) {
+    for (const [name, ref] of imgDict.entries()) {
+      const s = doc.context.lookup(ref);
+      if (s instanceof P.PDFRawStream) images[name.decodeText()] = 'data:image/png;base64,' + bytesToBase64(s.contents);
+      if (ref instanceof P.PDFRef) doc.context.delete(ref);
+    }
+  }
+  if (imgRef instanceof P.PDFRef) doc.context.delete(imgRef);
+  doc.catalog.delete(P.PDFName.of(META_KEY + 'Images'));
+  info.delete(P.PDFName.of(META_KEY));
+  return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items, images };
 }
 const refKey = (r) => `${r.objectNumber} ${r.generationNumber}`;
 function contentRefs(node) {
@@ -386,7 +429,7 @@ function updatePageLabel() {
 }
 
 /* ============================== drawing annotations (SVG) ============================== */
-function itemSvg(it, z) {
+function itemSvg(it, z, inline = false) {
   if (S.editor && S.editor.item && S.editor.item.id === it.id) return '';
   const k = it.kind, c = esc(it.color);
   switch (k) {
@@ -401,7 +444,9 @@ function itemSvg(it, z) {
       return `<g stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round" fill="none">` +
              `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}"/><polyline points="${h1} ${it.x2},${it.y2} ${h2}"/></g>`;
     }
-    case 'signature': return `<path d="${sigPath(it.strokes, it.x, it.y, it.w, it.h)}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    case 'signature':
+      if (it.img) return `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="none"/>`;
+      return `<path d="${sigPath(it.strokes, it.x, it.y, it.w, it.h)}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'text': {
       const lines = it.text.split('\n');
       return `<text font-family="${FONT_CSS}" font-size="${it.size}" fill="${c}" xml:space="preserve">` +
@@ -667,8 +712,9 @@ viewer.addEventListener('pointerup', (e) => {
       x = Math.min(d.x, d.cx); y = Math.min(d.y, d.cy);
     }
     snapshot();
-    const it = { id: S.nextId++, page: pg.index, kind: 'signature', x, y, w, h, strokes: sig.strokes,
+    const it = { id: S.nextId++, page: pg.index, kind: 'signature', x, y, w, h,
                  color: S.colors.signature, width: Math.max(1, w / 110) };
+    if (sig.img) { S.images[sig.imgKey] = sig.img; it.img = sig.imgKey; } else it.strokes = sig.strokes;
     S.items.push(it);
     setTool('select');
     S.selected = new Set([it.id]);
@@ -713,7 +759,9 @@ function updateGhost(pg, e) {
   if (!pg || !sig || S.tool !== 'signature') return;
   const [x, y] = toPage(pg, e);
   const [w, h] = defaultSigSize(sig.aspect);
-  pg.ghost = `<path d="${sigPath(sig.strokes, x - w / 2, y - h / 2, w, h)}" fill="none" stroke="${S.colors.signature}" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+  pg.ghost = sig.img
+    ? `<image href="${imgHref(sig.imgKey)}" x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" opacity="0.5" preserveAspectRatio="none"/>`
+    : `<path d="${sigPath(sig.strokes, x - w / 2, y - h / 2, w, h)}" fill="none" stroke="${S.colors.signature}" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`;
   renderAnnots(pg.index);
 }
 function clearGhost() {
@@ -817,12 +865,16 @@ function deleteSelected() {
 /* ============================== signatures ============================== */
 function loadSigs() {
   try { S.sigs = JSON.parse(localStorage.getItem(SIG_KEY)) || { fav: null, items: [] }; } catch (e) { S.sigs = { fav: null, items: [] }; }
+  for (const s of S.sigs.items) if (s.img && s.imgKey) S.images[s.imgKey] = s.img;
   S.activeSig = S.sigs.fav;
   refreshSigSelect();
 }
 function saveSigs() {
   try { localStorage.setItem(SIG_KEY, JSON.stringify(S.sigs)); }
-  catch (e) { alert('Could not save signatures in this browser: ' + e.message); }
+  catch (e) {
+    alert('Could not save signatures in this browser: ' + e.message +
+          (e.name === 'QuotaExceededError' ? '\n\nThe signature storage is full. Delete a signature you no longer use, or use a smaller picture.' : ''));
+  }
   if (!sigById(S.activeSig)) S.activeSig = S.sigs.fav;
   refreshSigSelect();
 }
@@ -839,6 +891,12 @@ function drawSigPreview(canvas, sig, color = '#0d2a8a') {
   const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
   const bw = Math.min(W - 12, (H - 12) * sig.aspect), bh = bw / sig.aspect, ox = (W - bw) / 2, oy = (H - bh) / 2;
+  if (sig.img) {
+    const im = new Image();
+    im.onload = () => ctx.drawImage(im, ox, oy, bw, bh);
+    im.src = sig.img;
+    return;
+  }
   ctx.strokeStyle = color; ctx.lineWidth = 1.8; ctx.lineCap = ctx.lineJoin = 'round';
   for (const s of sig.strokes) {
     ctx.beginPath();
@@ -848,14 +906,105 @@ function drawSigPreview(canvas, sig, color = '#0d2a8a') {
   }
 }
 
+/* ---------- the "New signature" window: draw, type or upload ---------- */
+const SIG_FONTS = [['great-vibes', 'Great Vibes'], ['dancing-script', 'Dancing Script'], ['allura', 'Allura'], ['mr-dafoe', 'Mr Dafoe']];
+const SIG_INKS = [['#0d2a8a', 'Blue'], ['#111111', 'Black']];
+const sigUi = { mode: 'draw', font: 0, ink: SIG_INKS[0][0], picture: null, uploadBitmap: null };
 let padStrokes = [];
 const pad = $('#sig-pad');
+
+let sigFontsReady = null;
+function loadSigFonts() {
+  return (sigFontsReady ||= Promise.all(SIG_FONTS.map(async ([file, name]) => {
+    const face = new FontFace('QP ' + name, await resource(`sigfont/${file}.woff2`));
+    document.fonts.add(await face.load());
+  })));
+}
+// Cut a canvas down to its inked area (plus a small margin). Returns null if nothing is drawn.
+function cropToInk(src, margin = 4) {
+  const { width: W, height: H } = src, data = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (data[(y * W + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return null;
+  x0 = Math.max(0, x0 - margin); y0 = Math.max(0, y0 - margin); x1 = Math.min(W - 1, x1 + margin); y1 = Math.min(H - 1, y1 + margin);
+  const out = document.createElement('canvas');
+  out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+  out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return out;
+}
+function typedPicture() {
+  const text = $('#sig-text').value.trim();
+  if (!text) return null;
+  const font = `160px "QP ${SIG_FONTS[sigUi.font][1]}"`;
+  const m = document.createElement('canvas').getContext('2d');
+  m.font = font;
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(m.measureText(text).width + 240); c.height = 360;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.font = font; g.fillStyle = sigUi.ink; g.textBaseline = 'alphabetic';
+  g.fillText(text, 120, 240);
+  return cropToInk(c);
+}
+function uploadPicture() {
+  const bmp = sigUi.uploadBitmap;
+  if (!bmp) return null;
+  const k = Math.min(1, 1000 / bmp.width, 500 / bmp.height);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  if (!$('#sig-bg').checked) return c;
+  // Paper becomes see-through and ink keeps its colour. The paper's brightness is measured in small
+  // blocks, so shadows and uneven light in a phone photo are removed too.
+  const W = c.width, H = c.height, img = g.getImageData(0, 0, W, H), d = img.data, B = 32;
+  const lum = new Float32Array(W * H);
+  for (let i = 0, j = 0; j < lum.length; i += 4, j++) lum[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  const bw = Math.ceil(W / B), bh = Math.ceil(H / B), paper = new Float32Array(bw * bh);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    const vals = [];
+    for (let y = by * B; y < Math.min(H, by * B + B); y += 2) for (let x = bx * B; x < Math.min(W, bx * B + B); x += 2) vals.push(lum[y * W + x]);
+    vals.sort((p, q) => p - q);
+    paper[by * bw + bx] = Math.max(vals[Math.floor(vals.length * 0.9)] || 255, 40);
+  }
+  const paperAt = (x, y) => {                  // smooth between block centres
+    const fx = Math.min(Math.max(x / B - 0.5, 0), bw - 1), fy = Math.min(Math.max(y / B - 0.5, 0), bh - 1);
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, bw - 1), y1 = Math.min(y0 + 1, bh - 1), tx = fx - x0, ty = fy - y0;
+    const top = paper[y0 * bw + x0] * (1 - tx) + paper[y0 * bw + x1] * tx, bot = paper[y1 * bw + x0] * (1 - tx) + paper[y1 * bw + x1] * tx;
+    return top * (1 - ty) + bot * ty;
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const j = y * W + x, dark = 1 - lum[j] / paperAt(x, y);          // 0 = paper, 1 = black
+    const a = Math.max(0, Math.min(1, (dark - 0.15) / 0.25));
+    d[j * 4 + 3] = Math.round(d[j * 4 + 3] * a);
+  }
+  g.putImageData(img, 0, 0);
+  return cropToInk(c);
+}
+function refreshPicture() {
+  sigUi.picture = sigUi.mode === 'type' ? typedPicture() : sigUi.mode === 'upload' ? uploadPicture() : null;
+  drawPad();
+}
 function drawPad() {
   const ctx = pad.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, pad.width, pad.height);
   ctx.strokeStyle = '#ccc'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(20, pad.height * 0.75); ctx.lineTo(pad.width - 20, pad.height * 0.75); ctx.stroke();
-  ctx.setLineDash([]); ctx.strokeStyle = '#0d2a8a'; ctx.lineWidth = 2.6; ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.setLineDash([]);
+  if (sigUi.mode !== 'draw') {
+    const p = sigUi.picture;
+    if (p) {
+      const k = Math.min((pad.width - 40) / p.width, (pad.height - 30) / p.height, sigUi.mode === 'type' ? 0.6 : 1);
+      ctx.drawImage(p, (pad.width - p.width * k) / 2, (pad.height - p.height * k) / 2, p.width * k, p.height * k);
+    } else {
+      ctx.fillStyle = '#999'; ctx.font = '15px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(sigUi.mode === 'type' ? 'Type your name above' : 'Choose an image, drop one here, or paste one (Ctrl+V)', pad.width / 2, pad.height / 2);
+      ctx.textAlign = 'start';
+    }
+    return;
+  }
+  ctx.strokeStyle = '#0d2a8a'; ctx.lineWidth = 2.6; ctx.lineCap = ctx.lineJoin = 'round';
   for (const s of padStrokes) {
     ctx.beginPath();
     s.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
@@ -863,42 +1012,106 @@ function drawPad() {
     ctx.stroke();
   }
 }
+function setSigMode(mode) {
+  sigUi.mode = mode;
+  document.querySelectorAll('#sig-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  document.querySelectorAll('.sig-mode').forEach((d) => { d.hidden = d.dataset.mode !== mode; });
+  pad.style.cursor = mode === 'draw' ? 'crosshair' : 'default';
+  if (mode === 'type') {
+    loadSigFonts().then(() => { renderFontChoices(); refreshPicture(); }).catch((e) => alert('Could not load the handwriting fonts: ' + e.message));
+    setTimeout(() => $('#sig-text').focus(), 0);
+  }
+  refreshPicture();
+}
+document.querySelectorAll('#sig-tabs button').forEach((b) => { b.onclick = () => setSigMode(b.dataset.mode); });
+function renderFontChoices() {
+  const sample = $('#sig-text').value.trim() || $('#sig-name').value.trim() || 'Your Name';
+  $('#sig-fonts').innerHTML = SIG_FONTS.map(([, name], i) =>
+    `<button data-i="${i}" class="${i === sigUi.font ? 'on' : ''}" title="${name}" style="font-family:'QP ${name}';color:${sigUi.ink}">${esc(sample)}</button>`).join('');
+  $('#sig-fonts').querySelectorAll('button').forEach((b) => { b.onclick = () => { sigUi.font = +b.dataset.i; renderFontChoices(); refreshPicture(); }; });
+}
+$('#sig-inks').innerHTML = SIG_INKS.map(([c, name]) => `<button data-c="${c}" title="${name}" style="background:${c}"></button>`).join('');
+function renderInks() { $('#sig-inks').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.c === sigUi.ink)); }
+$('#sig-inks').querySelectorAll('button').forEach((b) => { b.onclick = () => { sigUi.ink = b.dataset.c; renderInks(); renderFontChoices(); refreshPicture(); }; });
+renderInks();
+$('#sig-text').addEventListener('input', () => { renderFontChoices(); refreshPicture(); });
+
+async function useUploadedImage(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type)) { alert('Please choose a picture file (PNG or JPG).'); return; }
+  try { sigUi.uploadBitmap = await createImageBitmap(file); }
+  catch (e) { alert('Could not read that picture. Try saving it as a PNG or JPG first.'); return; }
+  if (sigUi.mode !== 'upload') setSigMode('upload'); else refreshPicture();
+  if (!sigUi.picture) alert('No signature was found in that picture. If it is on a coloured or dark background, untick "Remove white background".');
+}
+$('#sig-pick').onclick = () => $('#sig-file').click();
+$('#sig-file').onchange = (e) => { useUploadedImage(e.target.files[0]); e.target.value = ''; };
+$('#sig-bg').onchange = refreshPicture;
+pad.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); pad.classList.add('drop'); });
+pad.addEventListener('dragleave', () => pad.classList.remove('drop'));
+pad.addEventListener('drop', (e) => {
+  e.preventDefault(); e.stopPropagation(); pad.classList.remove('drop');
+  useUploadedImage([...(e.dataTransfer?.files || [])][0]);
+});
+$('#dlg-sig').addEventListener('paste', (e) => {
+  const file = [...(e.clipboardData?.files || [])].find((f) => /^image\//.test(f.type));
+  if (file) { e.preventDefault(); useUploadedImage(file); }
+});
+
 pad.addEventListener('pointerdown', (e) => {
+  if (sigUi.mode !== 'draw') { if (sigUi.mode === 'upload') $('#sig-file').click(); return; }
   pad.setPointerCapture(e.pointerId);
   const r = pad.getBoundingClientRect();
   padStrokes.push([[(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]]);
   drawPad();
 });
 pad.addEventListener('pointermove', (e) => {
-  if (!(e.buttons & 1) || !padStrokes.length) return;
+  if (sigUi.mode !== 'draw' || !(e.buttons & 1) || !padStrokes.length) return;
   const r = pad.getBoundingClientRect(), s = padStrokes[padStrokes.length - 1];
   const p = [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height];
   const last = s[s.length - 1];
   if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 1.2) { s.push(p); drawPad(); }
 });
-$('#sig-clear').onclick = () => { padStrokes = []; drawPad(); };
+$('#sig-clear').onclick = () => {
+  if (sigUi.mode === 'draw') padStrokes = [];
+  else if (sigUi.mode === 'type') { $('#sig-text').value = ''; renderFontChoices(); }
+  else sigUi.uploadBitmap = null;
+  refreshPicture();
+};
 
 let sigDialogResolve = null;
 function newSignature() {
   return new Promise((resolve) => {
-    padStrokes = [];
-    drawPad();
+    padStrokes = []; sigUi.uploadBitmap = null; sigUi.picture = null;
+    $('#sig-text').value = '';
     $('#sig-name').value = `Signature ${S.sigs.items.length + 1}`;
     sigDialogResolve = resolve;
     $('#dlg-sig').showModal();
+    setSigMode('draw');
   });
 }
 $('#sig-cancel').onclick = () => { $('#dlg-sig').close(); };
 $('#dlg-sig').addEventListener('close', () => { if (sigDialogResolve) { sigDialogResolve(null); sigDialogResolve = null; } refreshSigSelect(); });
+const newImgKey = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 $('#sig-ok').onclick = () => {
-  const pts = padStrokes.flat();
-  if (!pts.length) { alert('Draw your signature first.'); return; }
-  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(Math.max(...xs) - x0, 1), h = Math.max(Math.max(...ys) - y0, 1);
   let n = 1;
   while (sigById('sig' + n)) n++;
-  const sig = { id: 'sig' + n, name: $('#sig-name').value.trim() || 'Signature ' + n, aspect: w / h,
-                strokes: padStrokes.map((s) => s.map(([x, y]) => [+((x - x0) / w).toFixed(4), +((y - y0) / h).toFixed(4)])) };
+  const sig = { id: 'sig' + n, name: $('#sig-name').value.trim() || 'Signature ' + n };
+  if (sigUi.mode === 'draw') {
+    const pts = padStrokes.flat();
+    if (!pts.length) { alert('Draw your signature first.'); return; }
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(Math.max(...xs) - x0, 1), h = Math.max(Math.max(...ys) - y0, 1);
+    sig.aspect = w / h;
+    sig.strokes = padStrokes.map((s) => s.map(([x, y]) => [+((x - x0) / w).toFixed(4), +((y - y0) / h).toFixed(4)]));
+  } else {
+    const p = sigUi.picture;
+    if (!p) { alert(sigUi.mode === 'type' ? 'Type your name first.' : 'Choose a picture of your signature first.'); return; }
+    sig.aspect = p.width / p.height;
+    sig.img = p.toDataURL('image/png');
+    sig.imgKey = newImgKey();
+    S.images[sig.imgKey] = sig.img;
+  }
   S.sigs.items.push(sig);
   if (!S.sigs.fav) S.sigs.fav = sig.id;
   S.activeSig = sig.id;
@@ -914,7 +1127,7 @@ let sigListSel = null;
 function renderSigList(selId = sigListSel) {
   sigListSel = selId;
   const ul = $('#sig-list');
-  if (!S.sigs.items.length) { ul.innerHTML = '<li class="empty">No signatures yet. Click "New…" to draw one.</li>'; return; }
+  if (!S.sigs.items.length) { ul.innerHTML = '<li class="empty">No signatures yet. Click "New…" to add one.</li>'; return; }
   ul.innerHTML = '';
   for (const s of S.sigs.items) {
     const li = document.createElement('li');
@@ -991,6 +1204,10 @@ function itemOps(it, ctx) {
       ops.push(P.stroke());
       break;
     case 'signature':
+      if (it.img) {                     // picture: unit square -> the box (our y axis points down)
+        ops.push(P.concatTransformationMatrix(it.w, 0, 0, -it.h, it.x, it.y + it.h), P.drawObject(ctx.imageName(it.img)));
+        break;
+      }
       ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width));
       for (const s of it.strokes) {
         const pts = (s.length === 1 ? [s[0], [s[0][0] + 0.001, s[0][1]]] : s).map(([px, py]) => [it.x + px * it.w, it.y + py * it.h]);
@@ -1032,14 +1249,19 @@ async function buildPdf({ redacted = false } = {}) {
   }
   const layer = {};
   const pages = doc.getPages();
+  const usedImages = {}, embedded = {};
+  for (const it of S.items) if (it.img && S.images[it.img] && !redactPages.has(it.page)) usedImages[it.img] = S.images[it.img];
+  for (const [key, url] of Object.entries(usedImages)) embedded[key] = await doc.embedPng(dataUrlBytes(url));
   for (const [pi, list] of byPage) {
     if (redactPages.has(pi) || !pages[pi]) continue;
     const page = pages[pi];
     page.node.normalize();
     const before = contentRefs(page.node).map(refKey);
     let fontName = null, hl = null;
+    const imgNames = {};
     const ctx = {
       font, charset,
+      imageName: (key) => (imgNames[key] ||= page.node.newXObject('QPImg', embedded[key].ref)),
       fontName: () => (fontName ||= page.node.newFontDictionary('QPHelv', font.ref)),
       hlState: () => (hl ||= page.node.newExtGState('QPHL', doc.context.register(doc.context.obj({ Type: 'ExtGState', ca: 0.5, CA: 0.5, BM: 'Multiply' })))),
     };
@@ -1052,6 +1274,12 @@ async function buildPdf({ redacted = false } = {}) {
   }
   if (!redacted) {
     const info = doc.getInfoDict();
+    const keys = Object.keys(usedImages);
+    if (S.items.length && keys.length) {
+      const dict = doc.context.obj({});
+      for (const k of keys) dict.set(P.PDFName.of(k), doc.context.register(doc.context.stream(dataUrlBytes(usedImages[k]), { Type: 'QuickPDFImage' })));
+      doc.catalog.set(P.PDFName.of(META_KEY + 'Images'), doc.context.register(dict));   // not in Info: viewers list Info entries
+    }
     if (S.items.length) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: S.items })));
     return doc.save({ useObjectStreams: false });
   }
@@ -1080,7 +1308,7 @@ async function rasterPage(i) {        // page + its annotations as one flat imag
   const g = c.getContext('2d');
   await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${pg.w} ${pg.h}">` +
-              S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' ? '' : itemSvg(it, 1)).join('') + '</svg>';
+              S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
   const hls = S.items.filter((it) => it.page === i && it.kind === 'highlight');
   if (hls.length) {
     g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5;
@@ -1176,11 +1404,12 @@ async function openDialog() {
 }
 $('#file-input').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); };
 let dragDepth = 0;
-window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
+window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
+  if (document.querySelector('dialog[open]')) return;
   const item = [...(e.dataTransfer?.items || [])].find((i) => i.kind === 'file');
   if (!item) return;
   let handle = null;

@@ -2,7 +2,7 @@
 
 A fast, simple PDF viewer and markup tool that runs in Edge or Chrome. It can also be installed as an app.
 
-Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures (Space places your ★ favourite), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
+Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures that you draw, type in a handwriting font, or upload from a picture (Space places your ★ favourite), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
 
 Your PDFs never leave your computer. The page opens and saves files locally and sends nothing anywhere. Signatures are kept in the browser's storage on your PC.
 
@@ -33,4 +33,4 @@ This creates `dist/QuickPDF.html` (a single file you can double-click) and `site
 
 ## Third-party code
 
-pdf.js (Apache-2.0) and pdf-lib (MIT) are bundled. Their licences are embedded in the built page.
+pdf.js (Apache-2.0), pdf-lib (MIT) and four handwriting fonts (Great Vibes, Dancing Script, Allura, Mr Dafoe; SIL Open Font License) are bundled. Their licences are embedded in the built page.

@@ -23,6 +23,12 @@ button, select, input { font: inherit; }
 .bar2 { background: var(--bar2); border-top: 1px solid var(--line); border-bottom: 1px solid #1b1e23; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
+.bar2 { gap: 8px; padding: 6px 8px; }
+.grp { display: flex; align-items: center; gap: 4px; background: #23272e; border: 1px solid #3d434d; border-radius: 9px; padding: 3px 6px 3px 0; }
+.grp .cap { align-self: stretch; display: flex; align-items: center; padding: 0 8px; margin-right: 4px; border-right: 1px solid #3d434d;
+            font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #8f98a6; }
+.grp .label { margin-left: 6px; }
+#swatches { display: inline-flex; gap: 3px; }
 .btn { background: transparent; color: var(--bar-fg); border: 1px solid transparent; border-radius: 6px;
        padding: 5px 7px; cursor: pointer; white-space: nowrap; }
 .btn:hover { background: #3a404a; }
@@ -31,13 +37,13 @@ button, select, input { font: inherit; }
 .btn .k { font-size: 10px; color: var(--bar-dim); margin-left: 4px; }
 .btn.on .k { color: #dfe8ff; }
 .btn:disabled { opacity: .4; cursor: default; background: transparent; }
-.swatch { width: 20px; height: 20px; border-radius: 4px; border: 1px solid #0006; cursor: pointer; padding: 0; }
+.swatch { width: 19px; height: 19px; border-radius: 4px; border: 1px solid #0006; cursor: pointer; padding: 0; }
 .swatch:hover { outline: 2px solid #fff8; }
-#cur-color { width: 28px; height: 22px; border: 1px solid #0008; border-radius: 4px; padding: 0; background: none; cursor: pointer; }
+#cur-color { width: 28px; height: 22px; border: 1px solid #9aa3b0; margin-left: 2px; border-radius: 4px; padding: 0; background: none; cursor: pointer; }
 .num { width: 50px; background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
-select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 190px; }
+select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 150px; }
 #zoom-label { min-width: 48px; text-align: center; display: inline-block; }
-#page-label { color: var(--bar-dim); margin-left: 6px; }
+#page-label { color: var(--bar-dim); margin: 0 4px 0 6px; padding-left: 10px; border-left: 1px solid #3d434d; }
 .grow { flex: 1; }
 #file-name { color: var(--bar-dim); max-width: 220px; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -82,6 +88,16 @@ dialog .row .grow { flex: 1; }
 dialog button { background: #eef1f6; border: 1px solid #ccd3de; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
 dialog button:hover { background: #e2e7ef; }
 dialog button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+dialog .tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid #ccd3de; }
+dialog .tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; background: #f6f8fb; color: #555; }
+dialog .tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+dialog .hint { color: #666; margin: 4px 0 6px; }
+#sig-fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+#sig-fonts button { font-size: 26px; padding: 2px 10px; height: 46px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #fff; }
+#sig-fonts button.on { outline: 2px solid var(--accent); outline-offset: -1px; }
+#sig-inks button { width: 24px; height: 24px; padding: 0; border-radius: 50%; margin-left: 4px; vertical-align: middle; }
+#sig-inks button.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+#sig-pad.drop { outline: 3px dashed var(--accent); }
 dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; border-radius: 6px; }
 #sig-pad { display: block; border: 1px solid #ccd3de; border-radius: 8px; background: #fff; touch-action: none; cursor: crosshair; }
 #sig-list { list-style: none; margin: 0; padding: 0; max-height: 330px; overflow: auto; border: 1px solid #ccd3de; border-radius: 8px; min-width: 440px; }
@@ -111,6 +127,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <button class="btn" id="b-open" title="Open a PDF (Ctrl+O)">Open</button>
   <button class="btn" id="b-save" title="Save (Ctrl+S)">Save</button>
   <button class="btn" id="b-saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
+  <button class="btn" id="b-redacted" title="Save a copy where everything under Whiteout/Redact boxes is permanently removed">Save redacted…</button>
   <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
   <div class="sep"></div>
   <span id="tools"></span>
@@ -122,25 +139,28 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
 </div>
 <div class="bar bar2" id="bar2">
-  <span class="label">Colour</span>
-  <span id="swatches"></span>
-  <input type="color" id="cur-color" title="Custom colour for the current tool">
-  <div class="sep"></div>
-  <span class="label">Line</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Line width">
-  <span class="label">Text</span><input class="num" id="i-size" type="number" min="5" max="96" value="12" title="Text size">
-  <div class="sep"></div>
-  <button class="btn" id="b-zout" title="Zoom out (Ctrl+-)">−</button>
-  <span id="zoom-label">100%</span>
-  <button class="btn" id="b-zin" title="Zoom in (Ctrl++)">+</button>
-  <button class="btn" id="b-fitw" title="Fit width (Ctrl+1)">Fit width</button>
-  <button class="btn" id="b-fitp" title="Fit page (Ctrl+2)">Fit page</button>
-  <div class="sep"></div>
-  <span class="label">Signature</span>
-  <select class="sig" id="sig-select" title="Signature to place (Space always uses your ★ favourite)"></select>
-  <button class="btn" id="b-sigs" title="Add, rename, delete signatures; choose favourite">Manage…</button>
-  <div class="sep"></div>
-  <button class="btn" id="b-redacted" title="Save a copy where content under Whiteout/Redact boxes is permanently removed">Redacted copy…</button>
-  <span id="page-label"></span>
+  <div class="grp" title="Colour, line width and text size for the current tool or the selected item">
+    <span class="cap">Style</span>
+    <span id="swatches"></span>
+    <input type="color" id="cur-color" title="Custom colour for the current tool">
+    <span class="label">Line</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Line width">
+    <span class="label">Text</span><input class="num" id="i-size" type="number" min="5" max="96" value="12" title="Text size">
+  </div>
+  <div class="grp">
+    <span class="cap">Signature</span>
+    <select class="sig" id="sig-select" title="Signature to place (Space always uses your ★ favourite)"></select>
+    <button class="btn" id="b-sigs" title="Add, rename, delete signatures; choose favourite">Manage…</button>
+  </div>
+  <span class="grow"></span>
+  <div class="grp view">
+    <span class="cap">View</span>
+    <button class="btn" id="b-zout" title="Zoom out (Ctrl+-)">−</button>
+    <span id="zoom-label">100%</span>
+    <button class="btn" id="b-zin" title="Zoom in (Ctrl++)">+</button>
+    <button class="btn" id="b-fitw" title="Fit width (Ctrl+1)">Fit width</button>
+    <button class="btn" id="b-fitp" title="Fit page (Ctrl+2)">Fit page</button>
+    <span id="page-label"></span>
+  </div>
 </div>
 
 <div id="viewer" tabindex="0">
@@ -159,9 +179,23 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="busy"><span id="busy-text">Working…</span></div>
 
 <dialog id="dlg-sig">
-  <h2>Draw a signature</h2>
+  <h2>New signature</h2>
   <div class="row" style="margin-top:0"><label>Name</label><input type="text" id="sig-name" placeholder="e.g. Full signature, Initials"></div>
-  <p style="color:#666;margin:10px 0 6px">Sign with your mouse, trackpad or pen.</p>
+  <div class="tabs" id="sig-tabs">
+    <button data-mode="draw" class="on">✍ Draw</button><button data-mode="type">Aa Type</button><button data-mode="upload">🖼 Upload image</button>
+  </div>
+  <div class="sig-mode" data-mode="draw"><p class="hint">Sign with your mouse, trackpad or pen.</p></div>
+  <div class="sig-mode" data-mode="type" hidden>
+    <div class="row" style="margin-top:0"><input type="text" id="sig-text" placeholder="Type your name" maxlength="60">
+      <label>Ink</label><span id="sig-inks"></span></div>
+    <div id="sig-fonts"></div>
+  </div>
+  <div class="sig-mode" data-mode="upload" hidden>
+    <div class="row" style="margin-top:0"><button id="sig-pick">Choose image…</button>
+      <label><input type="checkbox" id="sig-bg" checked> Remove white background</label>
+      <span class="grow"></span><span class="hint" style="margin:0">Or drop an image on the box below</span></div>
+    <input type="file" id="sig-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden>
+  </div>
   <canvas id="sig-pad" width="560" height="200"></canvas>
   <div class="row"><button id="sig-clear">Clear</button><span class="grow"></span>
     <button id="sig-cancel">Cancel</button><button class="primary" id="sig-ok">Save</button></div>
@@ -187,6 +221,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>L / U / A</td><td>Line / underline / arrow (Shift = snap to 45°)</td></tr>
     <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
     <tr><td>S</td><td>Signature tool with the signature chosen in the toolbar</td></tr>
+    <tr><td></td><td>New signatures can be drawn, typed in a handwriting font, or uploaded from a picture (Signature → Manage… → New…)</td></tr>
     <tr><td>W / X</td><td>Whiteout / black Redact box (covers only; use "Redacted copy…" to really remove)</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl+ +/− zoom, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
