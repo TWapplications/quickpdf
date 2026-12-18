@@ -13,19 +13,20 @@
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
   ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', 'G'],
-  ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['whiteout', 'Whiteout', 'W'], ['redact', 'Redact', 'X'],
+  ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['hide', 'Hide', ''],
 ];
+const HIDES = [['whiteout', 'Whiteout', 'W'], ['redact', 'Redact', 'X']];      // the Hide ▾ drop-down
 const SHAPES = [
   ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
   ['underline', 'Underline', 'U'], ['strike', 'Strikethrough', 'K'], ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
   ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
 ];
-const KEYED_TOOLS = [...TOOLS, ...SHAPES].filter((t) => t[2]);
+const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES].filter((t) => t[2]);
 const TOOL_TIPS = {
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
   text: 'Text: click where you want to type. Esc or click elsewhere to finish',
-  edittext: "Edit text: click a line of the PDF's own text to change it, in the same font and size when possible",
+  edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
   highlight: 'Highlight: drag a see-through box over text',
   rect: 'Box: drag an outline (hold Shift for a square)', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
@@ -331,7 +332,10 @@ const STAMPS_KEY = 'quickpdf.stamps.v1', STAMP_CUR_KEY = 'quickpdf.stampCur.v1',
 const STAMP_COLORS = ['#d32f2f', '#1e40af', '#2e7d32', '#222222'];
 const DATE_FMTS = ['MMM D/YY', 'MMM DD YYYY', 'MMM D, YYYY', 'D MMM YYYY', 'MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'];
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-function fmtDate(fmt, d = new Date()) {
+// The date put on stamps: today, unless changed in the Stamp menu (for back- or post-dating; until QuickPDF closes)
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const stampDateNow = () => (S.stampDate && S.stampDate !== todayISO() ? new Date(S.stampDate + 'T12:00:00') : new Date());
+function fmtDate(fmt, d = stampDateNow()) {
   const p2 = (n) => String(n).padStart(2, '0');
   const v = { YYYY: d.getFullYear(), YY: p2(d.getFullYear() % 100), MMM: MONTHS[d.getMonth()], MM: p2(d.getMonth() + 1), DD: p2(d.getDate()), D: d.getDate() };
   return fmt.replace(/YYYY|YY|MMM|MM|DD|D/g, (k) => v[k]);
@@ -412,6 +416,9 @@ function stampDialog(it, isNew) {
   } else if (onPages.length === n && n > 1) scope = 'all';
   else if (onPages.length > 1) { scope = 'some'; list = onPages.map((p) => p + 1).join(', '); }
   $('#st-label').value = stampLabel(it);
+  const hasDate = it.dateLine && it.lines?.[it.dateLine] !== undefined;
+  $('#st-date-line').style.display = hasDate ? '' : 'none';
+  $('#st-dateline').value = hasDate ? it.lines[it.dateLine] : '';
   stampDialog.size = null;                          // a size button only changes the size when clicked
   markStampSize(isNew ? stampDefaultH() : stampSizeOf(it));
   $('#st-pages').style.display = n > 1 ? '' : 'none';
@@ -443,6 +450,7 @@ $('#stamp-form').addEventListener('submit', (e) => {
     if (typeof r === 'string') { e.preventDefault(); $('#st-err').textContent = r; $('#st-list').focus(); return; }
     pages = r;
   }
+  if (it.dateLine && it.lines?.[it.dateLine] !== undefined) it.lines[it.dateLine] = $('#st-dateline').value.trim().toUpperCase().slice(0, 30) || it.lines[it.dateLine];
   if (dlg.dataset.isNew) try { localStorage.setItem(STAMP_SCOPE_KEY, JSON.stringify({ scope, list: $('#st-list').value })); } catch (err) { /* ignore */ }
   applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size);
 });
@@ -1012,9 +1020,29 @@ $('#nav-input').addEventListener('focus', (e) => e.target.select());
 $('#nav-input').addEventListener('blur', () => { navCur = -1; updatePageLabel(); });
 
 /* ============================== drawing annotations (SVG) ============================== */
+// underline / strikethrough bars for a text item: [x, y, w, h] per line
+function textDecoBars(it, widthOf) {
+  if (!it.underline && !it.strike) return [];
+  const out = [], th = Math.max(0.5, it.size * 0.065);
+  it.text.split('\n').forEach((l, i) => {
+    const w = widthOf(l); if (!w) return;
+    const base = it.y + it.size * BASELINE + i * it.size * LINE_H;
+    if (it.underline) out.push([it.x, base + it.size * 0.1, w, th]);
+    if (it.strike) out.push([it.x, base - it.size * 0.3, w, th]);
+  });
+  return out;
+}
+function textDecoSvg(it, c) {
+  measureCtx.font = fontCss(it);
+  return textDecoBars(it, (l) => measureCtx.measureText(l).width).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join('');
+}
 function itemSvg(it, z, inline = false) {
   if (it.rot && ROT_KINDS.has(it.kind))
     return `<g transform="rotate(${it.rot} ${it.x + it.w / 2} ${it.y + it.h / 2})">${itemSvg({ ...it, rot: 0 }, z, inline)}</g>`;
+  if (it.dash && LINE_STYLE_KINDS.has(it.kind)) {
+    const w = it.width || 2, da = it.dash === 'dot' ? `0.01 ${w * 2}` : `${w * 3} ${w * 2.5}`;
+    return `<g stroke-dasharray="${da}" stroke-linecap="round">${itemSvg({ ...it, dash: null }, z, inline)}</g>`;
+  }
   const editing = S.editor && S.editor.item && S.editor.item.id === it.id;
   if (editing && it.cover) return `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${it.cover.c}"/>`;
   if (editing && it.kind !== 'bubble') return '';
@@ -1075,7 +1103,7 @@ function itemSvg(it, z, inline = false) {
       const lines = it.text.split('\n'), f = it.font;
       const cov = it.cover ? `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${it.cover.c}"/>` : '';
       if (S.editor?.item === it) return cov;               // being edited: the text box shows the words
-      return cov + `<text font-family="${esc(f ? f.css : FONT_CSS)}"${f?.bold ? ' font-weight="bold"' : ''}${f?.italic ? ' font-style="italic"' : ''} font-size="${it.size}" fill="${c}" xml:space="preserve">` +
+      return cov + textDecoSvg(it, c) + `<text font-family="${esc(f ? f.css : FONT_CSS)}"${f?.bold ? ' font-weight="bold"' : ''}${f?.italic ? ' font-style="italic"' : ''} font-size="${it.size}" fill="${c}" xml:space="preserve">` +
         lines.map((l, i) => `<tspan x="${it.x}" y="${it.y + it.size * BASELINE + i * it.size * LINE_H}">${esc(l) || ' '}</tspan>`).join('') + '</text>';
     }
   }
@@ -1128,7 +1156,7 @@ function renderAnnots(pi) {
   pg.hl.innerHTML = hl;
   pg.ann.innerHTML = ann + sel + (pg.ghost || '') + (pg.preview || '');
 }
-function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); }
+function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); }
 
 /* ============================== undo / changes ============================== */
 function snapshot() {
@@ -1355,7 +1383,11 @@ viewer.addEventListener('pointerdown', (e) => {
   if (S.tool === 'edittext') {
     e.preventDefault();
     const hit = hitItem(pg.index, x, y);
-    if (hit && hit.kind === 'text') openEditor(pg, hit); else editPdfText(pg, x, y);
+    if (hit && hit.kind === 'text') {               // an edited line: drag to move it, click to type
+      S.selected = new Set([hit.id]);
+      S.drag = { type: 'move', x, y, pg, items: [[hit, { ...hit }]], before: JSON.stringify(S.items), moved: false, clickEdit: hit };
+      renderAllAnnots();
+    } else editPdfText(pg, x, y);
     return;
   }
   if (S.tool === 'text') {
@@ -1382,7 +1414,7 @@ viewer.addEventListener('pointerdown', (e) => {
     if (hit && hit.kind === 'bubble') { e.preventDefault(); openEditor(pg, hit); return; }
   }
   if (DRAW_TOOLS.has(S.tool)) {
-    const base = { id: S.nextId++, page: pg.index, kind: S.tool, color: S.colors[S.tool], width: S.width };
+    const base = { id: S.nextId++, page: pg.index, kind: S.tool, color: S.colors[S.tool], width: S.width, ...(S.dash && LINE_STYLE_KINDS.has(S.tool) ? { dash: S.dash } : {}) };
     const it = S.tool === 'pen' ? { ...base, points: [[x, y]] }
       : S.tool === 'bubble' ? { ...base, x, y, w: 0, h: 0, text: '', size: S.fontSize, width: Math.max(1, Math.min(S.width, 4)) }
       : BOX_KINDS.has(S.tool) ? { ...base, x, y, w: 0, h: 0 } : { ...base, x1: x, y1: y, x2: x, y2: y };
@@ -1412,6 +1444,7 @@ viewer.addEventListener('pointermove', (e) => {
     else setLineTo(d.it, d.x, d.y, x, y, e.shiftKey);
     renderAnnots(pg.index);
   } else if (d.type === 'move') {
+    if (d.clickEdit && !d.moved && Math.hypot(x - d.x, y - d.y) < 3 / S.zoom) return;     // still a click
     d.moved = true;
     for (const [it, o] of d.items) moveItem(it, o, x - d.x, y - d.y);
     renderAnnots(pg.index);
@@ -1469,6 +1502,8 @@ viewer.addEventListener('pointerup', (e) => {
     changed();
   } else if (d.type === 'move' && d.moved) {
     pushBefore(d.before); changed();
+  } else if (d.type === 'move' && d.clickEdit) {
+    openEditor(d.pg, d.clickEdit);
   } else if (d.type === 'resize') {
     pushBefore(d.before); changed();
   } else if (d.type === 'sig') {
@@ -1628,12 +1663,25 @@ viewer.addEventListener('scroll', () => { scheduleRender(40); updatePageLabel();
 window.addEventListener('resize', () => scheduleRender(80));
 
 /* ============================== text editor ============================== */
+function newTextStyle() {                       // style for a new text box, from the style bar
+  const t = S.textStyle, out = {};
+  if (t.fam !== 'std:Helvetica' || t.bold || t.italic) {
+    const std = t.fam.startsWith('std:') ? t.fam.slice(4) : null;
+    const c = S.textFontCache;                       // a computer font, worked out when it was picked
+    out.font = std ? { fam: t.fam, name: std, std, bold: t.bold, italic: t.italic, css: STD_CSS[std], exact: true }
+      : c && c.fam === t.fam && c.bold === t.bold && c.italic === t.italic ? { ...c }
+      : { fam: t.fam, name: t.fam.slice(6), std: guessStd(t.fam), bold: t.bold, italic: t.italic, css: `"${t.fam.slice(6)}"` };
+  }
+  if (t.underline) out.underline = true;
+  if (t.strike) out.strike = true;
+  return out;
+}
 function openEditor(pg, item, x, y, noSnapshot = false) {
   if (S.editor) commitEditor();
   const ta = document.createElement('textarea');
   ta.className = 'editor' + (item && item.kind === 'bubble' ? ' in-bubble' : '');
   ta.spellcheck = true;
-  const it = item || { id: S.nextId++, page: pg.index, kind: 'text', x, y, text: '', color: S.colors.text, size: S.fontSize };
+  const it = item || { id: S.nextId++, page: pg.index, kind: 'text', x, y, text: '', color: S.colors.text, size: S.fontSize, ...newTextStyle() };
   ta.value = it.text;
   S.editor = { ta, item: it, isNew: !item, pg, noSnapshot };
   styleEditor();
@@ -1647,6 +1695,7 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   });
   ta.addEventListener('blur', () => setTimeout(() => { if (S.editor && S.editor.ta === ta && document.activeElement !== ta) commitEditor(); }, 0));
   setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
+  updateStyleBar();
 }
 function styleEditor() {
   const { ta, item } = S.editor, z = S.zoom;
@@ -1667,6 +1716,7 @@ function commitEditor() {
   const ed = S.editor;
   if (!ed) return;
   S.editor = null;
+  setTimeout(updateStyleBar, 0);
   const text = ed.ta.value.replace(/\s+$/, '');
   ed.ta.remove();
   const exists = S.items.includes(ed.item);
@@ -1679,13 +1729,13 @@ function commitEditor() {
     } else renderAnnots(ed.pg.index);
     return;
   }
-  if (!exists && ed.item.orig !== undefined && text === ed.item.orig) { renderAnnots(ed.pg.index); return; }   // looked, didn't change
+  if (!exists && ed.item.orig !== undefined && text === ed.item.orig && !ed.styled) { renderAnnots(ed.pg.index); return; }   // looked, didn't change
   if (!text && !ed.item.cover) {
     if (exists) { snapshot(); S.items = S.items.filter((i) => i !== ed.item); changed(); }
     else renderAnnots(ed.pg.index);
     return;
   }
-  if (exists && text === ed.item.text) { renderAnnots(ed.pg.index); return; }
+  if (exists && text === ed.item.text && !ed.styled) { renderAnnots(ed.pg.index); return; }
   snapshot();
   ed.item.text = text;
   if (!exists) S.items.push(ed.item);
@@ -1725,7 +1775,8 @@ function pageRuns(pg) {
       let run = null;
       for (const p of ln.parts) {
         const end = run && run.x + run.w, gap = run ? p.x - end : 0;
-        if (run && gap < p.size * 1.2 && gap > -p.size && Math.max(p.size, run.size) / Math.min(p.size, run.size) < 1.3) {
+        if (run && gap < p.size * 1.2 && gap > -p.size && Math.max(p.size, run.size) / Math.min(p.size, run.size) < 1.3 &&
+            p.fontName === run.parts[run.parts.length - 1].fontName) {          // a change of font (e.g. a bold label) starts a new piece
           if (gap > 0.18 * p.size && !/\s$/.test(run.text) && !/^\s/.test(p.str)) run.text += ' ';
           run.text += p.str; run.w = Math.max(run.w, p.x + p.w - run.x); run.parts.push(p); run.size = Math.max(run.size, p.size);
         } else runs.push(run = { text: p.str, x: p.x, w: p.w, base: p.base, size: p.size, parts: [p] });
@@ -1776,11 +1827,11 @@ async function fontForRun(pg, run) {
   let std = 'Helvetica';
   if (/courier|mono|consol|typewriter/.test(low) || fo?.isMonospace || run.family === 'monospace') std = 'Courier';
   else if ((/times|georgia|garamond|cambria|bookman|roman|palatino|minion|serif/.test(low) && !/sans/.test(low)) || fo?.isSerifFont || run.family === 'serif') std = 'Times';
-  const f = { name: raw || 'unknown', std, bold, italic, css: STD_CSS[std] };
+  const f = { fam: 'std:' + std, name: raw || 'unknown', std, bold, italic, css: STD_CSS[std] };
   f.exact = /^(helvetica|times|courier)/.test(low);              // the PDF's own standard fonts
   if (!f.exact && raw) {
     const d = await findLocalFont(raw, bold, italic);
-    if (d) { f.ps = d.postscriptName; f.css = `"${d.family.replace(/"/g, '')}"`; f.local = d.fullName; f.bold = /bold/i.test(d.style); f.italic = /italic|oblique/i.test(d.style); }
+    if (d) { f.fam = 'local:' + d.family; f.ps = d.postscriptName; f.css = `"${d.family.replace(/"/g, '')}"`; f.local = d.fullName; f.bold = /bold/i.test(d.style); f.italic = /italic|oblique/i.test(d.style); }
   }
   return f;
 }
@@ -1850,6 +1901,103 @@ function loadFontkit() {
   })));
 }
 
+/* ============================== style bar: font, size, B I U S, thickness, line style ============================== */
+const TEXT_STYLE_KEY = 'quickpdf.textStyle.v1';
+const LINE_STYLE_KINDS = new Set(['rect', 'ellipse', 'line', 'arrow', 'underline', 'strike', 'pen', 'bubble']);
+function loadTextStyle() {
+  try { return { fam: 'std:Helvetica', bold: false, italic: false, underline: false, strike: false, ...JSON.parse(localStorage.getItem(TEXT_STYLE_KEY)) }; }
+  catch (e) { return { fam: 'std:Helvetica', bold: false, italic: false, underline: false, strike: false }; }
+}
+S.textStyle = loadTextStyle();
+const saveTextStyle = () => { try { localStorage.setItem(TEXT_STYLE_KEY, JSON.stringify(S.textStyle)); } catch (e) { /* ignore */ } };
+const guessStd = (name) => { const l = (name || '').toLowerCase(); return /courier|mono|consol/.test(l) ? 'Courier' : /times|georgia|garamond|cambria|bookman|roman|palatino|minion|serif/.test(l) && !/sans/.test(l) ? 'Times' : 'Helvetica'; };
+const STD_LABEL = { Helvetica: 'Helvetica / Arial', Times: 'Times New Roman', Courier: 'Courier' };
+// A font for a family + bold/italic: the standard PDF fonts, or a face from this computer (faux bold/italic when it has none)
+async function makeFont(fam, bold, italic) {
+  if (!fam.startsWith('local:')) { const std = fam.slice(4) in STD_CSS ? fam.slice(4) : 'Helvetica'; return { fam: 'std:' + std, name: std, std, bold, italic, css: STD_CSS[std], exact: true }; }
+  const family = fam.slice(6), faces = (await localFonts()).filter((d) => d.family === family);
+  const isB = (d) => /bold|black|heavy/i.test(d.style), isI = (d) => /italic|oblique/i.test(d.style);
+  const pick = faces.find((d) => isB(d) === bold && isI(d) === italic) || faces.find((d) => !isB(d) && !isI(d)) || faces[0];
+  if (!pick) return makeFont('std:' + guessStd(family), bold, italic);
+  return { fam, name: pick.fullName, std: guessStd(family), bold, italic, css: `"${family.replace(/"/g, '')}"`, ps: pick.postscriptName, local: pick.fullName,
+           fauxBold: bold && !isB(pick), fauxItalic: italic && !isI(pick) };
+}
+const fontFam = (it) => it.font?.fam || (it.font ? (it.font.ps ? 'local:' + (it.font.css || '').replace(/"/g, '') : 'std:' + (it.font.std || 'Helvetica')) : 'std:Helvetica');
+function styleTargets() {
+  if (S.editor) return S.editor.item.kind === 'text' || S.editor.item.kind === 'bubble' ? [S.editor.item] : [];
+  const t = S.styleTarget && S.items.includes(S.styleTarget) ? [S.styleTarget] : [];
+  return [...new Set([...t, ...S.items.filter((i) => S.selected.has(i.id))])];
+}
+function fillFontSelect(cur) {
+  const sel = $('#i-font'), fams = new Set();
+  let html = '<optgroup label="Standard (exact in any PDF)">' + Object.keys(STD_LABEL).map((k) => `<option value="std:${k}">${STD_LABEL[k]}</option>`).join('') + '</optgroup>';
+  if (localFontList) {
+    for (const d of localFontList) fams.add(d.family);
+    html += '<optgroup label="On this computer">' + [...fams].sort((a, b) => a.localeCompare(b)).map((f) => `<option value="local:${esc(f)}" style="font-family:&quot;${esc(f)}&quot;">${esc(f)}</option>`).join('') + '</optgroup>';
+  } else {
+    if (cur.startsWith('local:')) html += `<option value="${esc(cur)}">${esc(cur.slice(6))}</option>`;
+    html += '<option value="__more">More fonts from this computer…</option>';
+  }
+  if (sel.dataset.sig !== html) { sel.innerHTML = html; sel.dataset.sig = html; }
+  sel.value = cur;
+}
+function updateStyleBar() {
+  const t = S.tool, targets = styleTargets();
+  const textOn = ['text', 'edittext', 'bubble'].includes(t) || targets.some((i) => i.kind === 'text' || i.kind === 'bubble');
+  const lineOn = (DRAW_TOOLS.has(t) && LINE_STYLE_KINDS.has(t)) || targets.some((i) => LINE_STYLE_KINDS.has(i.kind));
+  $('#sty-text').style.display = textOn ? '' : 'none';
+  $('#sty-line').style.display = lineOn ? '' : 'none';
+  const tx = targets.find((i) => i.kind === 'text');
+  const st = tx ? { fam: fontFam(tx), bold: !!tx.font?.bold, italic: !!tx.font?.italic, underline: !!tx.underline, strike: !!tx.strike } : S.textStyle;
+  fillFontSelect(st.fam);
+  for (const k of ['bold', 'italic', 'underline', 'strike']) $('#f-' + k).classList.toggle('on', !!st[k]);
+  const sz = targets.find((i) => i.kind === 'text' || i.kind === 'bubble');
+  $('#i-size').value = sz ? +sz.size.toFixed(1) : S.fontSize;
+  const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
+  $('#i-width').value = ln ? ln.width : S.width;
+  $('#i-dash').value = ln ? ln.dash || '' : S.dash || '';
+}
+// change the text style: the text being typed, the selected text, and the style for new text
+async function setTextStyle(change) {
+  const targets = styleTargets().filter((i) => i.kind === 'text');
+  const ed = S.editor;
+  if (!targets.length || !ed) {
+    Object.assign(S.textStyle, change); saveTextStyle();
+    if (S.textStyle.fam.startsWith('local:')) S.textFontCache = await makeFont(S.textStyle.fam, S.textStyle.bold, S.textStyle.italic);
+  }
+  if (targets.length && !ed) snapshot();
+  for (const it of targets) {
+    const cur = { fam: fontFam(it), bold: !!it.font?.bold, italic: !!it.font?.italic, ...change };
+    if ('fam' in change || 'bold' in change || 'italic' in change) it.font = { ...(await makeFont(cur.fam, cur.bold, cur.italic)), ...(it.font?.orig ? { orig: it.font.orig } : {}) };
+    if ('underline' in change) it.underline = change.underline;
+    if ('strike' in change) it.strike = change.strike;
+  }
+  if (ed && targets.length) { ed.styled = true; styleEditor(); renderAnnots(ed.pg.index); }
+  else if (targets.length) changed();
+  updateStyleBar();
+}
+for (const k of ['bold', 'italic', 'underline', 'strike']) {
+  const b = $('#f-' + k);
+  b.addEventListener('pointerdown', (e) => e.preventDefault());     // keep typing in the text box
+  b.onclick = () => setTextStyle({ [k]: !b.classList.contains('on') });
+}
+$('#sty-text').addEventListener('pointerdown', () => { if (S.editor) S.styleTarget = S.editor.item; }, true);
+$('#i-font').onchange = async (e) => {
+  let v = e.target.value;
+  if (v === '__more') {
+    await localFonts();
+    if (!localFontList) { alert('This computer did not share its fonts (Edge may have blocked or not asked). The standard fonts still work.'); updateStyleBar(); return; }
+    updateStyleBar(); $('#i-font').focus(); return;
+  }
+  await setTextStyle({ fam: v });
+  if (S.styleTarget && S.items.includes(S.styleTarget)) { S.selected = new Set([S.styleTarget.id]); renderAllAnnots(); }
+};
+$('#i-dash').onchange = (e) => {
+  S.dash = e.target.value || '';
+  const sel = styleTargets().filter((i) => LINE_STYLE_KINDS.has(i.kind));
+  if (sel.length) { snapshot(); sel.forEach((i) => { if (S.dash) i.dash = S.dash; else delete i.dash; }); changed(); }
+};
+
 /* ============================== tools & style ============================== */
 function setTool(t) {
   if (S.editor) commitEditor();
@@ -1860,6 +2008,7 @@ function setTool(t) {
   const isShape = SHAPES.some((s) => s[0] === t);
   if (isShape) S.lastShape = t;
   updateShapesButton(isShape);
+  updateHideButton();
   if (t !== 'select') S.selected.clear();
   clearGhost();
   if ((STAMP_KINDS.has(t) || t === 'signature') && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
@@ -1867,6 +2016,7 @@ function setTool(t) {
   $('#cur-color').style.visibility = c ? 'visible' : 'hidden';
   if (c) $('#cur-color').value = c;
   markSwatch(c);
+  S.styleTarget = null;
   renderAllAnnots();
   status(TOOL_TIPS[t]);
 }
@@ -1880,7 +2030,7 @@ function markSwatch(c) {             // ring around the colour the current tool 
   document.querySelectorAll('#swatches .swatch').forEach((b) => b.classList.toggle('on', b.dataset.c.toLowerCase() === c));
 }
 function applyStyleToSelection() {
-  const sel = S.items.filter((i) => S.selected.has(i.id));
+  const sel = styleTargets().filter((i) => S.items.includes(i));
   if (!sel.length) return;
   snapshot();
   for (const i of sel) {
@@ -1981,12 +2131,17 @@ function renderStampMenu() {
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') +
     '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
     `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.main || 'this stamp')}${cur.date || cur.sigLine || cur.extra ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
-    STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') + '</div>';
+    STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
+    (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
+    (S.stamps.some((d) => d.date) ? `<div class="sep"></div><div class="st-date-row${S.stampDate && S.stampDate !== todayISO() ? ' other' : ''}"><span>Date on stamps</span>` +
+      `<input type="date" id="st-date" value="${S.stampDate || todayISO()}" title="Change to back-date or post-date stamps (until QuickPDF closes)">` +
+      (S.stampDate && S.stampDate !== todayISO() ? '<button data-act="today" title="Back to today">Today</button>' : '') + '</div>' : '');
 }
 function closeStampMenu() { $('#stamp-menu').classList.remove('open'); $('#b-stamp')?.classList.remove('menu-open'); }
 $('#stamp-menu').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.dataset.act === 'today') { S.stampDate = null; renderStampMenu(); refreshStampGhost(); return; }
   if (b.dataset.h) {                       // size row: sets the size of the selected stamp; stays open
     curStamp().h = +b.dataset.h; saveStamps(); renderStampMenu();
     if (S.tool === 'stamp' && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
@@ -1998,6 +2153,13 @@ $('#stamp-menu').onclick = (e) => {
   setCurStamp(b.dataset.id);
   if (S.pdf) { setTool('stamp'); viewer.focus(); } else status('Open a PDF first.', 3000);
 };
+const refreshStampGhost = () => { if (S.tool === 'stamp' && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y }); };
+$('#stamp-menu').addEventListener('change', (e) => {
+  if (e.target.id !== 'st-date') return;
+  S.stampDate = e.target.value && e.target.value !== todayISO() ? e.target.value : null;
+  renderStampMenu(); refreshStampGhost();
+  if (S.stampDate) status(`Date stamps will show ${fmtDate('D MMM YYYY')} until you change it back or close QuickPDF.`, 6000);
+});
 // drag a stamp up or down the list to reorder
 let stampDragId = null;
 $('#stamp-menu').addEventListener('dragstart', (e) => {
@@ -2023,9 +2185,15 @@ window.addEventListener('blur', () => { if (!stampDragId) closeStampMenu(); });
 
 // ---- stamp creator ----
 let creating = null;                         // the design being made or changed
-$('#sn-date').innerHTML = '<option value="">No date</option>' + DATE_FMTS.map((f) => `<option value="${f}">Today's date: ${fmtDate(f)}</option>`).join('');
-$('#sn-colors').innerHTML = STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('');
+function fillDateFormats() {
+  const other = S.stampDate && S.stampDate !== todayISO();
+  $('#sn-date').innerHTML = '<option value="">No date</option>' + DATE_FMTS.map((f) => `<option value="${f}">${other ? 'Stamp date' : "Today's date"}: ${fmtDate(f)}</option>`).join('');
+}
+fillDateFormats();
+const customSwatch = (id) => `<label class="swatch custom" title="Any colour"><input type="color" id="${id}"><span>+</span></label>`;
+$('#sn-colors').innerHTML = STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('sn-color-any');
 function openStampCreator(d) {
+  fillDateFormats();
   creating = d ? { ...d } : { id: 's' + Date.now().toString(36), main: '', date: '', extra: '', sigLine: false, withSig: false, color: STAMP_COLORS[0] };
   if (creating.dbl && !creating.border) creating.border = 'double';
   $('#sn-title').textContent = d ? 'Change stamp' : 'New stamp';
@@ -2088,13 +2256,20 @@ function stampCreatorUpdate() {
     : c.withSig ? 'Your signature goes on the line each time you stamp.' : 'Leaves the line blank, to sign by hand on paper.';
   $('#sn-colors').querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === c.color));
   $('#sn-dcolors').querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === (c.dateColor || '')));
+  const markAny = (id, col, presets) => {             // the + swatch shows a picked colour that isn't one of the four
+    const lab = $('#' + id).parentElement, other = col && !presets.includes(col);
+    lab.classList.toggle('on', !!other); lab.style.background = other ? col : ''; if (other) $('#' + id).value = col;
+  };
+  markAny('sn-color-any', c.color, STAMP_COLORS); markAny('sn-dcolor-any', c.dateColor, STAMP_COLORS);
   $('#sn-preview').innerHTML = stampPreviewSvg({ ...c, main: c.main || 'WORDING' }, 0, 0, true, designH(c) * 4 / 3);   // true size: 1 pt = 4/3 screen px
 }
 let snSizeTouched = false;
 $('#stamp-new-form').addEventListener('input', (e) => { if (e.target.id === 'sn-size') snSizeTouched = true; stampCreatorUpdate(); });
 $('#sn-colors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.color = b.dataset.c; stampCreatorUpdate(); } };
 $('#sn-dcolors').innerHTML = '<button type="button" class="same" data-c="" title="Same colour as the stamp">Same</button>' +
-  STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('');
+  STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('sn-dcolor-any');
+$('#sn-color-any').addEventListener('input', (e) => { creating.color = e.target.value; stampCreatorUpdate(); });
+$('#sn-dcolor-any').addEventListener('input', (e) => { creating.dateColor = e.target.value; stampCreatorUpdate(); });
 $('#sn-dcolors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.dateColor = b.dataset.c || undefined; stampCreatorUpdate(); } };
 $('#sn-cancel').onclick = () => $('#dlg-stampnew').close();
 $('#sn-del').onclick = () => {
@@ -2413,6 +2588,7 @@ function invert([a, b, c, d, e, f]) {
 }
 function itemOps(it, ctx) {
   const P = PDFLib, ops = [P.pushGraphicsState()];
+  if (it.dash && LINE_STYLE_KINDS.has(it.kind)) { const w = it.width || 2; ops.push(P.setDashPattern(it.dash === 'dot' ? [0, w * 2] : [w * 3, w * 2.5], 0)); }
   if (it.rot && ROT_KINDS.has(it.kind)) {           // turn around the centre, same as on screen
     const a = (it.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a), cx = it.x + it.w / 2, cy = it.y + it.h / 2;
     ops.push(P.concatTransformationMatrix(c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy));
@@ -2539,13 +2715,18 @@ function itemOps(it, ctx) {
     case 'text': {
       if (it.cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); rect(it.cover.x, it.cover.y, it.cover.w, it.cover.h); ops.push(P.fill()); }
       if (!it.text.trim()) break;
-      const [fname, fnt, fset] = ctx.fontFor(it);
-      ops.push(P.setFillingRgbColor(r, g, b), P.beginText(), P.setFontAndSize(fname, it.size));
+      const [fname, fnt, fset] = ctx.fontFor(it), fb = it.font?.fauxBold, skew = it.font?.fauxItalic ? 0.2 : 0;
+      const safeOf = (line) => [...line].map((ch) => (fset.has(ch.codePointAt(0)) ? ch : '?')).join('');
+      ops.push(P.setFillingRgbColor(r, g, b));
+      for (const [bx, by, bw, bh] of textDecoBars(it, (l) => fnt.widthOfTextAtSize(safeOf(l), it.size))) rect(bx, by, bw, bh);
+      if (it.underline || it.strike) ops.push(P.fill());
+      ops.push(P.beginText(), P.setFontAndSize(fname, it.size));
+      if (fb) ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.size * 0.035), P.setTextRenderingMode(P.TextRenderingMode.FillAndStroke));
       it.text.split('\n').forEach((line, i) => {
-        const safe = [...line].map((ch) => (fset.has(ch.codePointAt(0)) ? ch : '?')).join('');
         // y axis points down in our space, so flip the text back upright
-        ops.push(P.setTextMatrix(1, 0, 0, -1, it.x, it.y + it.size * BASELINE + i * it.size * LINE_H), P.showText(fnt.encodeText(safe)));
+        ops.push(P.setTextMatrix(1, 0, skew, -1, it.x, it.y + it.size * BASELINE + i * it.size * LINE_H), P.showText(fnt.encodeText(safeOf(line))));
       });
+      if (fb) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
       ops.push(P.endText());
       break;
     }
@@ -3068,6 +3249,27 @@ function toggleShapesMenu() {
   m.classList.add('open');
   $('#b-shapes').classList.add('menu-open');
 }
+S.lastHide = 'whiteout';
+function updateHideButton() {
+  const b = $('#b-hide');
+  if (!b) return;
+  const active = HIDES.some((h) => h[0] === S.tool);
+  if (active) S.lastHide = S.tool;
+  b.classList.toggle('on', active);
+  b.querySelector('.ico').innerHTML = TOOL_ICONS[S.lastHide];
+  document.querySelectorAll('#hide-menu [data-hide]').forEach((m) => m.classList.toggle('on', m.dataset.hide === S.tool));
+}
+function toggleHideMenu() {
+  const m = $('#hide-menu');
+  if (m.classList.contains('open')) { closeHideMenu(); return; }
+  const r = $('#b-hide').getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 300)) + 'px';
+  m.style.top = r.bottom + 6 + 'px';
+  m.classList.add('open'); $('#b-hide').classList.add('menu-open');
+}
+function closeHideMenu() { $('#hide-menu').classList.remove('open'); $('#b-hide')?.classList.remove('menu-open'); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#hide-menu, #b-hide')) closeHideMenu(); }, true);
+window.addEventListener('blur', closeHideMenu);
 function closeShapesMenu() { $('#shapes-menu').classList.remove('open'); $('#b-shapes')?.classList.remove('menu-open'); }
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#shapes-menu, #b-shapes')) closeShapesMenu(); }, true);
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#shapes-menu').classList.contains('open')) { closeShapesMenu(); e.stopImmediatePropagation(); } }, true);
@@ -3084,9 +3286,13 @@ function buildToolbar() {
     : id === 'signature'
     ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign" title="Signatures: pick one to place, or add a new one (Space = your ★ favourite, S = last used)">` +
       `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
-    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
+    : id === 'hide'
+    ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout (W) covers in white, Redact (X) in black. Save redacted… removes them for good">` +
+      `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
+    : `<button class="btn" data-tool="${id}" title=""${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
+    if (e.target.closest('#b-hide')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); toggleHideMenu(); return; }
     if (e.target.closest('#b-sign')) { closeStampMenu(); toggleSigMenu(); return; }
     if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
@@ -3100,6 +3306,17 @@ function buildToolbar() {
     if (S.pdf) setTool(b.dataset.shape); else status('Open a PDF first.', 3000);
   };
   updateShapesButton(false);
+  $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
+    `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
+    '<div class="sep"></div><button data-act="redacted"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
+  $('#hide-menu').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    closeHideMenu();
+    if (b.dataset.act === 'redacted') { $('#b-redacted').click(); return; }
+    if (S.pdf) setTool(b.dataset.hide); else status('Open a PDF first.', 3000);
+  };
+  updateHideButton();
   $('#swatches').innerHTML = SWATCHES.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join(' ');
   $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
   $('#cur-color').oninput = (e) => { if (S.colors[S.tool]) { S.colors[S.tool] = e.target.value; markSwatch(e.target.value); } };
