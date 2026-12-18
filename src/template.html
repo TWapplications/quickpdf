@@ -65,6 +65,11 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #file-name { color: var(--bar-fg); min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #unsaved { color: #ffb74d; margin-left: 10px; white-space: nowrap; display: none; }
 #unsaved.on { display: inline; }
+#signed-badge { display: none; margin-right: 12px; color: #9fd3a8; white-space: nowrap; cursor: help; }
+#signed-badge.on { display: inline; }
+#dlg-signed { width: min(520px, 94vw); }
+#dlg-signed p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #333; }
+#dlg-signed .who { font-size: 13px; color: #555; background: #f3f6f9; border-radius: 6px; padding: 8px 10px; }
 
 /* ---------- viewer ---------- */
 #viewer { flex: 1; overflow: auto; position: relative; outline: none; }
@@ -472,6 +477,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
          box-shadow: 0 6px 24px #0007; transition: opacity .18s, transform .18s; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 #toast .sub { font-weight: normal; opacity: .85; margin-left: 6px; }
+#toast.warn { background: #8a5a00; }
 #dlg-folders { max-width: 520px; }
 #dlg-settings { width: 500px; }
 #dlg-hf { width: 900px; max-width: 96vw; }
@@ -658,7 +664,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </div>
 <div id="org-ghost"></div>
 </div>
-<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
+<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="signed-badge" title="">🔏 Digitally signed</span><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
 <div id="busy"><span id="busy-text">Working…</span></div>
 
@@ -849,6 +855,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
     <tr><td>Forms</td><td>PDFs with fill-in fields (shown with a light blue tint): click a field and type, tick boxes with a click, Tab goes to the next field. Saving fills in the real form, so Adobe and others see your answers</td></tr>
+    <tr><td>Signed PDFs</td><td>A PDF with a digital signature (certificate) shows 🔏 at the bottom right. Save asks first, because saving over it makes the signature show as invalid: Save as a copy keeps the signed original untouched</td></tr>
     <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If Edge closes, crashes or the computer restarts before you save, QuickPDF offers them back the next time it opens</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
@@ -857,6 +864,14 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <span class="grow"></span><button class="primary" id="help-close">Close</button></div>
 </dialog>
 
+<dialog id="dlg-signed">
+  <h2>🔏 This PDF is digitally signed</h2>
+  <p>Saving your changes over it will make the digital signature show as <b>invalid</b> in Adobe and other programs, because the file is no longer exactly what was signed.</p>
+  <p class="who" id="signed-who"></p>
+  <p>To keep the signed original as it is, save your changes as a copy.</p>
+  <div class="row"><button id="signed-over" title="Overwrite the signed file anyway">Save over it anyway</button><span class="grow"></span>
+    <button id="signed-cancel">Cancel</button><button class="primary" id="signed-copy">Save as a copy…</button></div>
+</dialog>
 <dialog id="dlg-recover">
   <h2>Recover unsaved work?</h2>
   <p class="rec-intro">QuickPDF closed before these changes were saved (Edge was closed, crashed, or the computer restarted).</p>

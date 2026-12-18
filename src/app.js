@@ -227,8 +227,9 @@ function status(msg, ms = 0) {
   if (ms) statusTimer = setTimeout(() => ($('#status').textContent = TOOL_TIPS[S.tool] || ''), ms);
 }
 let toastTimer = null;
-function toast(msg, sub = '', ms = 2200) {          // short banner that fades away by itself
+function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that fades away by itself
   const el = $('#toast');
+  el.classList.toggle('warn', warn);
   el.innerHTML = esc(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
   el.style.top = $('#main').getBoundingClientRect().top + 14 + 'px';   // just under the toolbar (and file tabs)
   el.classList.add('on');
@@ -641,7 +642,7 @@ async function openFile(file, handle = null) {
            '', 5000);
     loadFormFields().then((n) => {
       if (n && token === S.docToken) toast('This PDF is a form you can fill in', 'Click a field and type · Tab goes to the next field', 5000);
-    });
+    }).then(() => { if (token === S.docToken) checkSigned(); });
     return true;
   } catch (e) {
     console.error(e);
@@ -3248,6 +3249,12 @@ async function save() {
   if (!S.pdf) return;
   if (!S.fileHandle) return saveAs();
   if (S.editor) commitEditor();
+  if (S.signed && !S.signedOk) {
+    const c = await askSigned();
+    if (c === 'cancel') return;
+    if (c === 'copy') return saveAs();
+    S.signedOk = true;                        // asked once for this file
+  }
   // Permissions first (Edge only allows asking right after a key press or click), then build the file.
   let target = null;
   try { target = await folderHandleFor(S.fileHandle); } catch (e) { console.warn(e); }
@@ -3270,6 +3277,44 @@ async function save() {
     const w = await handle.createWritable();
     await w.write(bytes); await w.close();
     return S.fileHandle.name;
+  });
+}
+
+/* ---------- Digitally signed PDFs ---------- */
+// Any change saved over a PDF with a digital signature (a certificate, not a drawn signature) makes that
+// signature show as invalid, because the file is no longer byte for byte what was signed. Say so when it
+// opens, and ask before Save overwrites it (once per file); Save as a copy leaves the signed original alone.
+async function checkSigned() {
+  const pdf = S.pdf;
+  let sigs = null;
+  try { sigs = await pdf.getSignatures?.(); } catch (e) { /* not readable: treat as unsigned */ }
+  if (pdf !== S.pdf) return;
+  S.signed = sigs?.length ? sigs : null;
+  S.signedOk = false;
+  showSigned();
+  if (S.signed) toast('🔏 This PDF is digitally signed', `${signedWho()} · saving changes over it makes the signature invalid`, 7000, true);
+}
+function signedWho() {
+  const names = [...new Set((S.signed || []).map((g) => g.signerName || g.fieldName).filter(Boolean))];
+  const n = S.signed?.length || 0;
+  return names.length ? 'Signed by ' + names.join(', ') : `${n} digital signature${n === 1 ? '' : 's'}`;
+}
+function showSigned() {
+  const b = $('#signed-badge');
+  b.classList.toggle('on', !!(S.signed && S.pdf));
+  b.title = S.signed ? signedWho() + '. Saving changes over this file makes the signature show as invalid: use Save as for a copy.' : '';
+}
+function askSigned() {                       // 'copy', 'over' or 'cancel'
+  const d = $('#dlg-signed');
+  $('#signed-who').textContent = signedWho() + (S.signed?.[0]?.reason ? ` (${S.signed[0].reason})` : '');
+  return new Promise((ok) => {
+    const done = (v) => { d.onclose = null; d.close(); ok(v); };
+    $('#signed-copy').onclick = () => done('copy');
+    $('#signed-over').onclick = () => done('over');
+    $('#signed-cancel').onclick = () => done('cancel');
+    d.onclose = () => ok('cancel');
+    d.showModal();
+    $('#signed-copy').focus();
   });
 }
 
@@ -3525,7 +3570,7 @@ async function saveAs(redacted = false) {
     download(bytes, suggested);
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
-  if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; updateTitle(); markListSaved(); }
+  if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
   if (ok && redacted) alert('Saved the redacted copy.\n\nEverything under the Whiteout/Redact boxes is permanently removed in that copy ' +
                             '(those pages are saved as images). Comments (sticky notes) are left out of it. Your original file is unchanged.');
 }
@@ -5458,14 +5503,14 @@ function closeDocument() {                    // the last tab was closed: back t
   if (S.pdf) closeDoc(S.pdf);
   if (NOTE) closeNote(true);
   closeFind();
-  Object.assign(S, { fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
+  Object.assign(S, { signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
   document.body.classList.remove('thumbs-on');
   $('#pagenav').classList.remove('on');
   $('#empty').style.display = '';
   showSplash();
-  updateTitle(); updateButtons(); updateFileSwitcher();
+  updateTitle(); updateButtons(); updateFileSwitcher(); showSigned();
   status('Ready.');
 }
 $('#tabs').addEventListener('click', (e) => {
