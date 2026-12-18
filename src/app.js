@@ -30,6 +30,7 @@ const SHAPE_COL1 = 4, SHAPE_ROWS = 5;            // first column: the outlines; 
 const PENS = [['pen', 'Pen', 'P'], ['hlpen', 'Highlighter pen', 'I']];      // the Pen ▾ drop-down
 const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS, ...PENS].filter((t) => t[2]);
 const TOOL_TIPS = {
+  field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
   text: 'Text: click where you want to type. Esc or click elsewhere to finish',
@@ -247,7 +248,7 @@ function textSize(it) {
   return { w, h: lines.length * it.size * LINE_H, lines };
 }
 function bbox(it) {
-  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'note') return { x: it.x, y: it.y, w: it.w, h: it.h };
+  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'note' || it.kind === 'field') return { x: it.x, y: it.y, w: it.w, h: it.h };
   if (it.kind === 'bubble') {
     if (it.tx === undefined) return { x: it.x, y: it.y, w: it.w, h: it.h };
     const x = Math.min(it.x, it.tx), y = Math.min(it.y, it.ty);
@@ -591,6 +592,7 @@ function defaultSigSize(aspect, sig = null) {
 
 /* ============================== opening documents ============================== */
 async function openFile(file, handle = null) {
+  if (FORM.on) { toast('Finish the form first', 'Done or Cancel at the top right', 4000); return false; }
   if (S.dirty && !confirm('You have unsaved changes. Open another file anyway?')) return false;
   const token = ++S.docToken;
   busy(true, 'Opening…');
@@ -1156,6 +1158,7 @@ function textDecoSvg(it, c) {
   return textDecoBars(it, (l) => measureCtx.measureText(l).width).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join('');
 }
 function itemSvg(it, z, inline = false) {
+  if (it.kind === 'field') return fieldSvg(it, z);
   if (it.prot && PROT_KINDS.has(it.kind)) {
     const [cx, cy] = protCentre(it);
     return `<g transform="rotate(${it.prot} ${cx} ${cy})">${itemSvg({ ...it, prot: 0 }, z, inline)}</g>`;
@@ -1288,7 +1291,7 @@ function renderAnnots(pi) {
   pg.hl.innerHTML = hl;
   pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '');
 }
-function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); notesChanged(); }
+function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); notesChanged(); if (FORM.on) renderFormPanel(); }
 
 /* ============================== undo / changes ============================== */
 function snapshot() {
@@ -1301,6 +1304,7 @@ let notesListTimer = 0;
 function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(renderNotesList); }
 function undo() {
   if (S.editor) commitEditor();
+  if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
   if (!S.undo.length) return;
   if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
   if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
@@ -1308,6 +1312,7 @@ function undo() {
   S.items = JSON.parse(S.undo.pop());
   S.selected = new Set([...S.selected].filter((id) => S.items.some((i) => i.id === id)));
   changed();
+  if (FORM.on) renderFormPanel(true);
 }
 function redo() {
   if (!S.redo.length) return;
@@ -1315,11 +1320,14 @@ function redo() {
   if (typeof S.redo.at(-1) === 'object') { restoreDocState(S.redo.pop(), S.undo); return; }
   S.undo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.redo.pop());
+  S.selected = new Set([...S.selected].filter((id) => S.items.some((i) => i.id === id)));
   changed();
+  if (FORM.on) renderFormPanel(true);
 }
 // Save / Save as / Print while the Pages view is open: apply the page changes first
 for (const id of ['#b-save', '#b-saveas', '#b-print']) {
   document.querySelector(id)?.addEventListener('click', async (e) => {
+    if (FORM.on) { e.stopImmediatePropagation(); if (await applyFormMode()) $(id).click(); return; }
     if (!ORG.on) return;
     e.stopImmediatePropagation();
     if (await applyOrganizer()) $(id).click();
@@ -1353,6 +1361,7 @@ function hitItem(pi, x, y) {
   for (let i = S.items.length - 1; i >= 0; i--) {
     const it = S.items[i];
     if (it.page !== pi) continue;
+    if (FORM.on !== isField(it)) continue;             // preparing a form: only the fields; otherwise never them
     if (it.prot && PROT_KINDS.has(it.kind)) {         // test the point turned back
       const [qx, qy] = protPt(it, x, y, -1), b = bbox({ ...it, prot: 0 }), t = 3 / S.zoom;
       if (qx >= b.x - t && qx <= b.x + b.w + t && qy >= b.y - t && qy <= b.y + b.h + t) return it;
@@ -1397,7 +1406,7 @@ function handlesOf(it) {
     return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h], [it.x + it.w / 2, it.y - up, 'rot']]
       .map(([hx, hy, k]) => [...rotPt(it, hx, hy), k]);
   }
-  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind))
+  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'field')
     return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]];
   if (it.kind === 'bubble') {
     const hs = [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]];
@@ -1552,6 +1561,20 @@ viewer.addEventListener('pointerdown', (e) => {
     renderAllAnnots();
     return;
   }
+  if (S.tool === 'field') {                    // preparing a form: click or drag adds a field; on a field, picks it
+    e.preventDefault();
+    const hit = hitItem(pg.index, x, y);
+    if (hit) {
+      S.selected = new Set([hit.id]);
+      S.drag = { type: 'move', x, y, pg, items: [[hit, { ...hit }]], before: JSON.stringify(S.items), moved: false };
+      renderAllAnnots();
+      return;
+    }
+    const it = newFieldItem(FORM.type, pg, x, y);
+    S.drag = { type: 'draw', it, x, y, pg, before: JSON.stringify(S.items) };
+    S.items.push(it);
+    return;
+  }
   if (S.tool === 'edittext') {
     e.preventDefault();
     const hit = hitItem(pg.index, x, y);
@@ -1625,7 +1648,8 @@ viewer.addEventListener('pointermove', (e) => {
     pg.preview = s > 4 / S.zoom ? `<rect x="${x < d.x ? d.x - w : d.x}" y="${y < d.y ? d.y - s : d.y}" width="${w}" height="${s}" fill="none" stroke="#1e88e5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>` : '';
     renderAnnots(pg.index);
   } else if (d.type === 'draw') {
-    if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'rrect' || d.it.kind === 'cloud' || d.it.kind === 'ellipse'));
+    if (d.it.kind === 'field') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey || d.it.ftype === 'check' || d.it.ftype === 'radio');
+    else if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'rrect' || d.it.kind === 'cloud' || d.it.kind === 'ellipse'));
     else setLineTo(d.it, d.x, d.y, x, y, e.shiftKey);
     renderAnnots(pg.index);
   } else if (d.type === 'move') {
@@ -1679,6 +1703,9 @@ viewer.addEventListener('pointerup', (e) => {
     changed();
     if (d.kind === 'stamp' && S.pages.length > 1) { S.drag = null; stampDialog(it, true); }
     updateGhost(pg, e);
+  } else if (d.type === 'draw' && d.it.kind === 'field') {
+    pushBefore(d.before);
+    finishNewField(d.it);
   } else if (d.type === 'draw') {
     const it = d.it, tiny = 4 / S.zoom;
     const small = BOX_KINDS.has(it.kind) ? (it.w < tiny || it.h < tiny) : Math.hypot(it.x2 - it.x1, it.y2 - it.y1) < tiny;
@@ -1728,6 +1755,7 @@ viewer.addEventListener('dblclick', (e) => {
 });
 const EDITABLE = new Set(['text', 'bubble', 'marker', 'stamp']);
 function editItem(it) {
+  if (it.kind === 'field') { $('#form-panel [data-p=name]')?.select(); return; }
   const pg = S.pages[it.page];
   if (it.kind === 'text' || it.kind === 'bubble') openEditor(pg, it);
   else if (it.kind === 'marker') {
@@ -2350,6 +2378,7 @@ function setTool(t) {
   S.styleTarget = null;
   renderAllAnnots();
   status(TOOL_TIPS[t]);
+  if (FORM.on) setFieldType(FORM.type);
 }
 function setColor(c) {
   const sel = S.items.filter((i) => S.selected.has(i.id));
@@ -2926,7 +2955,7 @@ function invert([a, b, c, d, e, f]) {
   return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
 }
 function itemOps(it, ctx) {
-  if (it.kind === 'note') return [];                  // comments are saved as PDF annotations (addNoteAnnots)
+  if (it.kind === 'note' || it.kind === 'field') return [];   // comments are saved as PDF annotations (addNoteAnnots), fields as form fields
   const P = PDFLib, ops = [P.pushGraphicsState()];
   if (it.dash && LINE_STYLE_KINDS.has(it.kind)) { const w = it.width || 2; ops.push(P.setDashPattern(it.dash === 'dot' ? [0, w * 2] : [w * 3, w * 2.5], 0)); }
   const turned = (it.rot && ROT_KINDS.has(it.kind)) || (it.prot && PROT_KINDS.has(it.kind));
@@ -3439,7 +3468,7 @@ async function writeDraft() {
   try {
     const meta = { session: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
                    images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, form: { ...S.formVals },
-                   handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length };
+                   handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig } : null };
     const bytes = DRAFT.bytes !== S.baseBytes ? S.baseBytes : null;
     const put = (m) => idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => {
       tx.objectStore(DRAFT_STORE).put(m, SESSION);
@@ -3518,6 +3547,7 @@ async function recoverDraft(session) {
   S.undo = []; S.redo = []; S.selected = new Set();
   if (meta.handle) S.fileHandle = meta.handle;
   await loadFormFields(meta.form || null);
+  if (meta.formMode) await enterFormMode(meta.formMode);       // was preparing a form: carry on
   S.dirty = true;
   renderAllAnnots(); updateTitle();
   goToPage(Math.min(meta.page || 0, S.pages.length - 1));
@@ -3704,6 +3734,7 @@ window.addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   const typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || e.target.closest?.('.qp-field') || document.querySelector('dialog[open]');
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (FORM.on && !document.querySelector('dialog[open]') && formKey(e, typing)) return;
   if (mod && !document.querySelector('dialog[open]')) {
     if (k === 'f' || k === 'g') { e.preventDefault(); k === 'f' ? openFind() : findStep(e.shiftKey ? -1 : 1); return; }
     if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); return; }
@@ -3871,6 +3902,7 @@ let orgUid = 1;
 const orgSig = (l) => JSON.stringify(l.map((e) => [e.src, e.i, e.ext, e.w, e.h, e.rot || 0]));
 const orgEl = () => $('#organizer');
 function openOrganizer() {
+  if (FORM.on) return;
   if (!S.pdf) { status('Open a PDF first.', 3000); return; }
   if (S.editor) commitEditor();
   closeCtx?.();
@@ -4207,7 +4239,7 @@ async function applyOrganizer() {
 }
 // Turn the page being viewed (the ↺ ↻ buttons at the bottom right)
 async function turnCurrentPage(dir) {
-  if (!S.pdf || ORG.on) return;
+  if (!S.pdf || ORG.on || FORM.on) return;
   if (S.editor) commitEditor();
   const cur = currentPage();
   const list = S.pages.map((pg) => ({ src: 'doc', i: pg.index, w: pg.w, h: pg.h, rot: 0 }));
@@ -4425,6 +4457,7 @@ function hfStore(key, value) {
 // ---- the Header & footer window ----
 let hfEdit = null, hfFocus = 'fr', hfPrevPage = 0;
 function openHeaderFooter() {
+  if (FORM.on) return;
   if (!S.pdf) { status('Open a PDF first.', 3000); return; }
   if (S.editor) commitEditor();
   hfEdit = S.hf ? { ...S.hf, pics: { ...(S.hf.pics || {}) } } : hfLastUsed();
@@ -4827,7 +4860,7 @@ $('#nav-find').onclick = openFind;
 // pdf.js draws each field on the page picture with the answer typed here (its "annotation storage");
 // see-through boxes laid over the fields take the typing. Saving writes the answers into the real form
 // (with pdf.js), so Adobe and other programs see them as filled-in fields.
-const AM = () => S.pdfjs.AnnotationMode.ENABLE_STORAGE;
+const AM = () => (FORM.on ? S.pdfjs.AnnotationMode.ENABLE_FORMS : S.pdfjs.AnnotationMode.ENABLE_STORAGE);   // preparing a form: fields drawn by us
 const FIELD_TYPES = new Set(['text', 'checkbox', 'radiobutton', 'combobox', 'listbox']);
 S.fields = new Map(); S.fieldById = new Map(); S.formVals = {};
 let formToken = 0;
@@ -4884,7 +4917,9 @@ function placeFields(pg) {
   if (!list?.length) return;
   const box = document.createElement('div');
   box.className = 'forms';
-  for (const w of list) {
+  const top = (w) => { const a = apply6(pg.transform, w.rect[0], w.rect[3]), b = apply6(pg.transform, w.rect[2], w.rect[1]); return [Math.min(a[1], b[1]), Math.min(a[0], b[0])]; };
+  const order = list.map((w) => [w, ...top(w)]).sort((p, q) => (Math.abs(p[1] - q[1]) > 4 ? p[1] - q[1] : p[2] - q[2])).map((p) => p[0]);   // Tab: reading order
+  for (const w of order) {
     const [x1, y1, x2, y2] = w.rect;
     const pts = [[x1, y1], [x2, y1], [x1, y2], [x2, y2]].map(([x, y]) => apply6(pg.transform, x, y));
     const l = Math.min(...pts.map((p) => p[0])), r = Math.max(...pts.map((p) => p[0]));
@@ -4954,6 +4989,513 @@ pagesEl.addEventListener('mousedown', (e) => {
 async function currentBytes() {
   if (!S.pdf || !Object.keys(S.formVals).length) return S.baseBytes;
   return new Uint8Array(await S.pdf.saveDocument());
+}
+
+/* ============================== Form builder (Prepare form) ============================== */
+// A mode like the Pages view: the PDF's fields become boxes you can add, move, resize, rename and set up.
+// While it's on, the page pictures leave the fields out (we draw the boxes), and the other markups are locked.
+// Done writes real form fields into the clean copy of the PDF (untouched fields from other programs stay
+// exactly as they were) and reopens it, so the form can be filled in straight away. Ctrl+Z after Done undoes it all.
+const FIELD_TYPES_UI = [
+  ['text', 'Text', 'One line of text'], ['multiline', 'Multi-line', 'A box for several lines of text'],
+  ['check', 'Tick box', 'A box to tick'], ['radio', 'Radio button', 'Pick one of several: buttons with the same name form a group'],
+  ['dropdown', 'Drop-down', 'Pick from a list'], ['date', 'Date', 'A date (Adobe shows a date picker)'],
+  ['signature', 'Signature', 'An empty box someone signs in Adobe (with a digital ID)'],
+];
+const FIELD_DEFAULT = { text: [160, 18], multiline: [240, 56], check: [12, 12], radio: [12, 12], dropdown: [130, 18], date: [96, 18], signature: [180, 42] };
+const FIELD_WORD = { text: 'Text', multiline: 'Text', check: 'Tick box', radio: 'Choice', dropdown: 'List', date: 'Date', signature: 'Signature' };
+const DATE_FORMATS = ['dd/mm/yyyy', 'mm/dd/yyyy', 'yyyy-mm-dd', 'd mmm yyyy'];
+const FIELD_PROPS = ['ftype', 'name', 'opt', 'options', 'value', 'fontSize', 'align', 'maxLen', 'dateFmt', 'required', 'readOnly', 'border'];
+const FORM = { on: false, type: 'text', bytes: null, orig: [], undoLen: 0, redoBefore: null, itemsBefore: null, before: null, panelKey: null };
+const isField = (it) => it.kind === 'field';
+const defaultDateFmt = () => (/^en-US/i.test(navigator.language || '') ? 'mm/dd/yyyy' : 'dd/mm/yyyy');
+function fieldSig(its) {
+  return JSON.stringify(its.map((it) => [it.page, +it.x.toFixed(2), +it.y.toFixed(2), +it.w.toFixed(2), +it.h.toFixed(2), ...FIELD_PROPS.map((k) => it[k] ?? null)]));
+}
+function fieldSvg(it, z) {
+  const sel = S.selected.has(it.id), c = '#2f6fdf', sw = `stroke-width="${sel ? 1.6 : 1}" vector-effect="non-scaling-stroke"`;
+  const fs = Math.max(4, Math.min(it.h * 0.62, it.fontSize || 11));
+  let out = `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="rgb(66 133 244 / 0.16)" stroke="${c}" ${sw}${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>`;
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2, m = Math.min(it.w, it.h);
+  if (it.ftype === 'check' && it.value) out += `<path d="M${it.x + m * 0.2} ${cy} L${it.x + m * 0.42} ${it.y + m * 0.75} L${it.x + m * 0.82} ${it.y + m * 0.25}" fill="none" stroke="#111" stroke-width="${m * 0.12}"/>`;
+  if (it.ftype === 'radio' && it.value) out += `<circle cx="${cx}" cy="${cy}" r="${m * 0.22}" fill="#111"/>`;
+  const txt = (s, x, anchor = 'start', fill = '#555') => `<text x="${x}" y="${cy}" dy="0.35em" font-size="${fs}" font-family="${FONT_CSS}" fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
+  const ax = it.align === 1 ? cx : it.align === 2 ? it.x + it.w - 2 : it.x + 2, an = it.align === 1 ? 'middle' : it.align === 2 ? 'end' : 'start';
+  if (it.ftype === 'dropdown') {
+    const t = Math.min(it.h * 0.3, 5);
+    out += `<path d="M${it.x + it.w - 4 - 2 * t} ${cy - t / 2} l${t} ${t} l${t} ${-t}" fill="none" stroke="${c}" ${sw}/>`;
+    if (it.value) out += txt(it.value, it.x + 2);
+  } else if (it.ftype === 'date') out += txt(it.value || it.dateFmt || 'dd/mm/yyyy', ax, an, it.value ? '#222' : '#8a96a8');
+  else if (it.ftype === 'signature') out += txt('Sign here', it.x + 4, 'start', '#8a96a8');
+  else if ((it.ftype === 'text' || it.ftype === 'multiline') && it.value) out += txt(it.value, ax, an, '#222');
+  // the name, in a small tag above the box
+  const tag = (it.name || '?') + (it.ftype === 'radio' && it.opt ? ` = ${it.opt}` : '') + (it.required ? ' *' : '');
+  const ts = Math.min(9.5 / z, 14);                     // about the same size on screen at any zoom
+  out += `<text x="${it.x}" y="${it.y - 2}" font-size="${ts}" font-family="${FONT_CSS}" fill="${c}" stroke="#fff" stroke-width="${2.4 / z}" paint-order="stroke" font-weight="600">${esc(tag)}</text>`;
+  return out;
+}
+// the label next to a field, from the page's own words: to its left (or right, for tick boxes), else just above
+async function labelFor(it, side = 'auto') {
+  const pg = S.pages[it.page];
+  if (!pg) return '';
+  let runs = [];
+  try { runs = await pageRuns(pg); } catch (e) { return ''; }
+  // a short name: the label part nearest the field, without list numbers or fill-in lines, at most 4 words
+  const clean = (s, nearEnd = false) => {
+    const parts = s.replace(/_{2,}|\.{3,}|…+/g, '\t').split(/\t|\s{2,}|:\s*/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
+    let t = (nearEnd ? parts[parts.length - 1] : parts[0]) || '';
+    t = t.replace(/^(\(?[0-9a-z]{1,3}[.)]|[•\-–*])\s+/i, '').replace(/\./g, '').replace(/[\s.,;:!?*]+$/, '').replace(/\s+/g, ' ').trim();
+    const w = t.split(' ');
+    if (w.length > 4) t = w.slice(0, 4).join(' ').replace(/[\s,;:]+$/, '');
+    return t.slice(0, 32).trim();
+  };
+  const cy = it.y + it.h / 2;
+  const onLine = runs.filter((r) => r.top - 3 <= cy && r.bottom + 3 >= cy && clean(r.text));
+  const left = onLine.filter((r) => r.x + r.w <= it.x + 4 && it.x - (r.x + r.w) < 220).sort((a, b) => b.x + b.w - (a.x + a.w))[0];
+  const right = onLine.filter((r) => r.x >= it.x + it.w - 4 && r.x - (it.x + it.w) < 60).sort((a, b) => a.x - b.x)[0];
+  const above = runs.filter((r) => r.bottom <= it.y + 3 && it.y - r.bottom < 24 && r.x < it.x + it.w && r.x + r.w > it.x - 20 && clean(r.text))
+    .sort((a, b) => b.bottom - a.bottom)[0];
+  const pick = side === 'right' ? (right || left || above) : side === 'left' ? (left || above) : (left || above || right);
+  return pick ? clean(pick.text, pick === left) : '';
+}
+function uniqueName(base, except = null) {
+  const used = new Set(S.items.filter((i) => isField(i) && i !== except).map((i) => i.name));
+  if (!used.has(base)) return base;
+  const m = base.match(/^(.*?)(\d+)$/);
+  let stem = m ? m[1] : base + ' ', n = m ? +m[2] + 1 : 2;
+  if (!m && /\s$/.test(stem) === false) stem += ' ';
+  while (used.has(stem + n)) n++;
+  return stem + n;
+}
+async function nameNewField(it) {
+  const word = FIELD_WORD[it.ftype];
+  if (it.ftype === 'radio') {
+    // a radio button next to one just placed on this page joins its group; its own value comes from the words beside it
+    const prev = FORM.lastRadio && S.items.includes(FORM.lastRadio) && FORM.lastRadio.page === it.page ? FORM.lastRadio : null;
+    const own = await labelFor(it, 'right');
+    if (prev) { it.name = prev.name; }
+    else it.name = uniqueName((await labelFor(it, 'left')) || 'Choice group');
+    const taken = new Set(S.items.filter((i) => isField(i) && i !== it && i.name === it.name).map((i) => i.opt));
+    let opt = own || `Choice ${taken.size + 1}`, n = 2;
+    while (taken.has(opt)) opt = `${own || 'Choice'} ${n++}`;
+    it.opt = opt;
+    FORM.lastRadio = it;
+  } else {
+    it.name = uniqueName((await labelFor(it, it.ftype === 'check' ? 'right' : 'auto')) || `${word} 1`);
+  }
+}
+function newFieldItem(type, pg, x, y, w = 0, h = 0) {
+  return { id: S.nextId++, page: pg.index, kind: 'field', ftype: type, x, y, w, h, name: '', value: type === 'check' || type === 'radio' ? false : '',
+           fontSize: 0, align: 0, maxLen: 0, required: false, readOnly: false, border: type !== 'signature',
+           ...(type === 'dropdown' ? { options: ['Choice 1', 'Choice 2', 'Choice 3'] } : {}), ...(type === 'date' ? { dateFmt: defaultDateFmt() } : {}) };
+}
+async function finishNewField(it) {
+  const [dw, dh] = FIELD_DEFAULT[it.ftype];
+  if (it.w < 4 / S.zoom || it.h < 4 / S.zoom) {              // a click: the usual size, placed at the click
+    const cx = it.x, cy = it.y;
+    it.w = dw; it.h = dh;
+    it.x = it.ftype === 'check' || it.ftype === 'radio' ? cx - dw / 2 : cx; it.y = cy - dh / 2;
+  }
+  if (it.ftype === 'check' || it.ftype === 'radio') { const s = Math.min(it.w, it.h); it.w = it.h = s; }
+  await nameNewField(it);
+  S.selected = new Set([it.id]);
+  changed(); renderFormPanel(true);
+  status(`Added "${it.name}". Its settings are at the right. Keep clicking to add more, Esc to stop.`, 6000);
+}
+
+/* ---------- entering and leaving the mode ---------- */
+async function importFormFields(bytes) {
+  const P = PDFLib, doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
+  const pages = doc.getPages(), where = new Map();
+  pages.forEach((p, i) => { const a = p.node.Annots(); if (a) for (let k = 0; k < a.size(); k++) { const r = a.get(k); if (r instanceof P.PDFRef) where.set(r.tag, i); } });
+  let fields = [];
+  try { fields = doc.getForm().getFields(); } catch (e) { console.warn('form', e); }
+  const items = [], orig = [], N = (n) => P.PDFName.of(n);
+  for (const f of fields) {
+    try {
+      const name = f.getName();
+      let type = null;
+      if (f instanceof P.PDFTextField) {
+        type = f.isMultiline() ? 'multiline' : 'text';
+        const aa = f.acroField.dict.lookup(N('AA'));
+        const js = aa instanceof P.PDFDict ? aa.lookup(N('F')) : null, code = js instanceof P.PDFDict ? js.lookup(N('JS')) : null;
+        const s = code && (code.decodeText ? code.decodeText() : code instanceof P.PDFRawStream ? new TextDecoder().decode(code.contents) : '');
+        const fm = s && s.match(/AFDate_FormatEx\(\s*"([^"]+)"/);
+        if (fm) type = 'date';
+        f.__date = fm ? fm[1] : null;
+      } else if (f instanceof P.PDFCheckBox) type = 'check';
+      else if (f instanceof P.PDFRadioGroup) type = 'radio';
+      else if (f instanceof P.PDFDropdown || f instanceof P.PDFOptionList) type = 'dropdown';
+      else if (f instanceof P.PDFSignature) { if (f.acroField.dict.get(N('V'))) continue; type = 'signature'; }   // signed ones stay as they are
+      if (!type) continue;                                // push buttons and the like stay as they are
+      const da = f.acroField.getDefaultAppearance?.() || '', fsz = +((da.match(/([\d.]+)\s+Tf/) || [])[1] || 0);
+      const opts = type === 'radio' ? f.getOptions() : type === 'dropdown' ? f.getOptions() : null;
+      const its = [];
+      f.acroField.getWidgets().forEach((w, wi) => {
+        const ref = doc.context.getObjectRef(w.dict), pi = ref ? where.get(ref.tag) : undefined, pg = S.pages[pi];
+        if (!pg || (w.getFlags() & 2)) return;            // not on a page, or hidden
+        const r = w.getRectangle();
+        const pts = [[r.x, r.y], [r.x + r.width, r.y + r.height]].map(([px, py]) => apply6(pg.transform, px, py));
+        const mk = w.getAppearanceCharacteristics(), bw = w.getBorderStyle?.()?.getWidth?.();
+        const it = { id: S.nextId++, page: pi, kind: 'field', ftype: type, name, src: name,
+                     x: Math.min(pts[0][0], pts[1][0]), y: Math.min(pts[0][1], pts[1][1]), w: Math.abs(pts[1][0] - pts[0][0]), h: Math.abs(pts[1][1] - pts[0][1]),
+                     fontSize: fsz, align: 0, maxLen: 0, required: f.isRequired(), readOnly: f.isReadOnly(),
+                     border: !!mk?.getBorderColor()?.length && (bw ?? 1) > 0, value: '' };
+        if (type === 'text' || type === 'multiline' || type === 'date') {
+          Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0 });
+          if (type === 'date') it.dateFmt = f.__date;
+        } else if (type === 'check') it.value = f.isChecked();
+        else if (type === 'radio') { it.opt = opts[wi] ?? `Choice ${wi + 1}`; it.value = f.getSelected() === it.opt; }
+        else if (type === 'dropdown') { it.options = opts.slice(); it.value = f.getSelected()[0] || ''; }
+        its.push(it);
+      });
+      if (!its.length) continue;
+      items.push(...its);
+      orig.push({ name, sig: fieldSig(its) });
+    } catch (e) { console.warn('field left as it is', e); }
+  }
+  return { items, orig };
+}
+function formRepaint() {
+  for (const pg of S.pages) { pg.gen = (pg.gen || 0) + 1; pg.baseScale = 0; if (pg.detail) pg.detailScale = 0; }
+  scheduleRender(0);
+}
+async function enterFormMode(restore = null) {
+  if (!S.pdf || FORM.on || ORG.on) return;
+  if (S.editor) commitEditor();
+  if (NOTE) closeNote();
+  busy(true, 'Opening the form…');
+  try {
+    if (!restore && Object.keys(S.formVals).length) await loadBaseBytes(await currentBytes(), S.items);   // typed answers stay
+    let imp = { items: [], orig: restore?.orig || [] };
+    if (!restore) imp = await importFormFields(S.baseBytes);
+    Object.assign(FORM, { on: true, bytes: S.baseBytes, orig: imp.orig, undoLen: S.undo.length, redoBefore: S.redo, lastRadio: null,
+                          itemsBefore: JSON.stringify(S.items.filter((i) => !isField(i))), panelKey: null });
+    S.redo = [];
+    S.items.push(...imp.items);
+    document.body.classList.add('form-mode');
+    setTool('select');
+    S.selected.clear();
+    formRepaint();
+    renderAllAnnots(); renderFormPanel(true);
+    const n = S.items.filter(isField).length;
+    status(n ? `${n} field${n === 1 ? '' : 's'} in this PDF. Pick a kind of field above and click or drag on the page to add one.`
+             : 'Pick a kind of field above, then click on the page (or drag a box) to add one.', 8000);
+    if (S.signed) toast('🔏 This PDF is digitally signed', 'changing its form makes the signature show as invalid', 6000, true);
+  } catch (e) { console.error(e); alert('Could not open the form for changes:\n' + e.message); }
+  finally { busy(false); }
+}
+function leaveFormMode() {
+  FORM.on = false;
+  document.body.classList.remove('form-mode');
+  setTool('select');
+  formRepaint();
+}
+function cancelFormMode() {
+  if (!FORM.on) return;
+  const now = JSON.stringify(S.items);
+  S.items = JSON.parse(FORM.itemsBefore);
+  S.undo.length = Math.min(S.undo.length, FORM.undoLen); S.redo = FORM.redoBefore || [];
+  S.selected.clear();
+  leaveFormMode();
+  renderAllAnnots();
+  status(now === FORM.itemsBefore ? 'Form unchanged.' : 'Form changes thrown away.', 4000);
+}
+function formProblems() {
+  const fields = S.items.filter(isField), byName = new Map();
+  for (const it of fields) { if (!it.name.trim()) it.name = uniqueName(`${FIELD_WORD[it.ftype]} 1`, it); it.name = it.name.trim(); }
+  for (const it of fields) { if (!byName.has(it.name)) byName.set(it.name, []); byName.get(it.name).push(it); }
+  const probs = [];
+  for (const [name, its] of byName) {
+    const kinds = new Set(its.map((i) => (i.ftype === 'multiline' ? 'text' : i.ftype)));
+    if (kinds.size > 1) probs.push([`Different kinds of field are all called "${name}". Fields with the same name share one answer, so they must be the same kind: rename one.`, its]);
+    else if (its[0].ftype === 'signature' && its.length > 1) its.slice(1).forEach((i) => (i.name = uniqueName(i.name, i)));
+    else if (its[0].ftype === 'radio') {
+      const seen = new Set();
+      for (const i of its) { if (!i.opt?.trim()) i.opt = 'Choice'; let o = i.opt.trim(), n = 2; while (seen.has(o)) o = `${i.opt.trim()} ${n++}`; i.opt = o; seen.add(o); }
+      if (its.filter((i) => i.value).length > 1) its.forEach((i, k) => (i.value = i.value && k === its.findIndex((j) => j.value)));
+    } else if (its[0].ftype === 'dropdown' && !(its[0].options || []).filter((o) => o.trim()).length) probs.push([`The drop-down list "${name}" has no choices yet.`, its]);
+  }
+  return probs;
+}
+// write the fields into the PDF (pdf-lib) and reopen it
+async function applyFormMode() {
+  if (!FORM.on) return true;
+  const probs = formProblems();
+  if (probs.length) {
+    S.selected = new Set(probs[0][1].map((i) => i.id)); renderAllAnnots(); renderFormPanel(true);
+    scrollToSpot(probs[0][1][0].page, probs[0][1][0].x, probs[0][1][0].y);
+    alert(probs.map((p) => p[0]).join('\n\n'));
+    return false;
+  }
+  const fields = S.items.filter(isField);
+  const others = S.items.filter((i) => !isField(i));
+  if (fields.every((f) => f.src) && FORM.orig.every((o) => fieldSig(fields.filter((f) => f.src === o.name)) === o.sig)) {
+    S.undo.length = Math.min(S.undo.length, FORM.undoLen); S.redo = FORM.redoBefore || [];
+    leaveFormMode(); renderAllAnnots(); status('Form unchanged.', 3000); return true;
+  }
+  busy(true, 'Writing the form…');
+  try {
+    const bytes = await writeFormFields(FORM.bytes, fields);
+    const entry = { doc: FORM.bytes, items: FORM.itemsBefore };
+    const cur = currentPage(), n = fields.length;
+    S.undo.length = Math.min(S.undo.length, FORM.undoLen);
+    leaveFormMode();
+    S.items = others;
+    await loadBaseBytes(bytes, others);
+    S.undo.push(entry); S.redo = [];
+    goToPage(cur);
+    status(`Form ready: ${n} field${n === 1 ? '' : 's'}. Click a field to try it. Save to keep it. Ctrl+Z undoes the form changes.`, 9000);
+    return true;
+  } catch (e) {
+    console.error(e);
+    alert('Could not write the form:\n' + e.message);
+    return false;
+  } finally { busy(false); }
+}
+async function writeFormFields(srcBytes, fields) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n);
+  const doc = await P.PDFDocument.load(srcBytes, { updateMetadata: false }), form = doc.getForm(), pages = doc.getPages(), ctx = doc.context;
+  // which of the fields that were there have changed: those are written again, the rest stay untouched
+  const touched = new Set();
+  for (const o of FORM.orig) if (fieldSig(fields.filter((f) => f.src === o.name)) !== o.sig) touched.add(o.name);
+  const fresh = (f) => !f.src || touched.has(f.src);
+  for (;;) {                                // a new field with the name of an untouched one: write both again, as one
+    const names = new Set(fields.filter(fresh).map((f) => f.name));
+    const more = FORM.orig.filter((o) => !touched.has(o.name) && names.has(o.name));
+    if (!more.length) break;
+    more.forEach((o) => touched.add(o.name));
+  }
+  const gone = new Set();
+  for (const name of touched) {
+    try {
+      const fld = form.getField(name);
+      fld.acroField.getWidgets().forEach((w) => { const r = ctx.getObjectRef(w.dict); if (r) gone.add(r.tag); });
+      form.removeField(fld);
+    } catch (e) { console.warn('remove', name, e); }
+  }
+  if (gone.size) for (const page of pages) {         // pdf-lib can leave the old widget listed on its page: take it off
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    for (let i = annots.size() - 1; i >= 0; i--) { const r = annots.get(i); if (r instanceof P.PDFRef && gone.has(r.tag)) annots.remove(i); }
+  }
+  const groups = new Map();
+  for (const f of fields.filter(fresh)) { if (!groups.has(f.name)) groups.set(f.name, []); groups.get(f.name).push(f); }
+  const auto = [], used = new Set();
+  const place = (f) => {
+    const pg = S.pages[f.page], page = pages[f.page], inv = invert(pg.transform);
+    const a = apply6(inv, f.x, f.y), b = apply6(inv, f.x + f.w, f.y + f.h);
+    used.add(f.page);
+    const bw = f.border ? 1 : 0;           // pdf-lib grows the box by the border width: take it off so the field keeps its size
+    return { page, opt: { x: Math.min(a[0], b[0]) + bw / 2, y: Math.min(a[1], b[1]) + bw / 2, width: Math.abs(b[0] - a[0]) - bw, height: Math.abs(b[1] - a[1]) - bw,
+                          rotate: page.getRotation(), backgroundColor: undefined,
+                          borderColor: f.border ? P.rgb(0.45, 0.45, 0.45) : undefined, borderWidth: f.border ? 1 : 0 } };
+  };
+  const common = (fld, f0) => { if (f0.required) fld.enableRequired(); if (f0.readOnly) fld.enableReadOnly(); };
+  const jsAction = (code) => ctx.obj({ S: 'JavaScript', JS: P.PDFString.of(code) });
+  for (const [name, its] of groups) {
+    const f0 = its[0], type = f0.ftype;
+    if (type === 'text' || type === 'multiline' || type === 'date') {
+      const fld = form.createTextField(name);
+      if (its.some((i) => i.ftype === 'multiline')) fld.enableMultiline();
+      if (f0.maxLen > 0) fld.setMaxLength(f0.maxLen);
+      fld.setAlignment([P.TextAlignment.Left, P.TextAlignment.Center, P.TextAlignment.Right][f0.align || 0]);
+      const val = its.find((i) => i.value)?.value || '';
+      if (val) { try { fld.setText(f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val); } catch (e) { console.warn(e); } }
+      common(fld, f0);
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); }
+      if (f0.fontSize > 0) fld.setFontSize(f0.fontSize); else auto.push(fld);
+      if (type === 'date') {
+        const fmt = f0.dateFmt || defaultDateFmt();
+        fld.acroField.dict.set(N('AA'), ctx.obj({ F: jsAction(`AFDate_FormatEx("${fmt}");`), K: jsAction(`AFDate_KeystrokeEx("${fmt}");`) }));
+        fld.acroField.dict.set(N('TU'), P.PDFHexString.fromText(`${name} (${fmt})`));
+      }
+    } else if (type === 'check') {
+      const fld = form.createCheckBox(name);
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, borderColor: f.border ? P.rgb(0.45, 0.45, 0.45) : undefined }); }
+      if (its.some((i) => i.value)) fld.check();
+      common(fld, f0);
+    } else if (type === 'radio') {
+      const fld = form.createRadioGroup(name);
+      for (const f of its) { const { page, opt } = place(f); fld.addOptionToPage(f.opt, page, opt); }
+      fld.acroField.getWidgets().forEach((w) => w.getAppearanceCharacteristics()?.dict.delete(N('BG')));   // no white disc over the page
+      const on = its.find((i) => i.value);
+      if (on) fld.select(on.opt);
+      common(fld, f0);
+    } else if (type === 'dropdown') {
+      const fld = form.createDropdown(name), opts = [...new Set((f0.options || []).map((o) => o.trim()).filter(Boolean))];
+      fld.addOptions(opts);
+      if (f0.value && opts.includes(f0.value)) fld.select(f0.value);
+      common(fld, f0);
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); }
+      if (f0.fontSize > 0) fld.setFontSize(f0.fontSize); else auto.push(fld);
+    } else if (type === 'signature') {
+      for (const f of its) {
+        const { page, opt } = place(f), font = await doc.embedFont(P.StandardFonts.Helvetica);
+        const rot = opt.rotate.angle % 360, turned = rot === 90 || rot === 270, W = turned ? opt.height : opt.width, H = turned ? opt.width : opt.height;
+        const fsz = Math.min(10, H * 0.35);
+        const mtx = { 0: [1, 0, 0, 1, 0, 0], 90: [0, 1, -1, 0, opt.width, 0], 180: [-1, 0, 0, -1, opt.width, opt.height], 270: [0, -1, 1, 0, 0, opt.height] }[rot] || [1, 0, 0, 1, 0, 0];
+        const ap = ctx.formXObject([
+          ...(f.border ? [P.setStrokingGrayscaleColor(0.55), P.setLineWidth(0.8), P.rectangle(0.5, 0.5, W - 1, H - 1), P.stroke()] : []),
+          P.beginText(), P.setFontAndSize('F1', fsz), P.setFillingGrayscaleColor(0.55), P.moveText(4, Math.max(2, H / 2 - fsz / 3)), P.showText(font.encodeText('Sign here')), P.endText(),
+        ], { BBox: [0, 0, W, H], Matrix: mtx, Resources: { Font: { F1: font.ref } } });
+        const sig = ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: P.PDFHexString.fromText(f.name), F: 4, P: page.ref,
+                              Rect: [opt.x, opt.y, opt.x + opt.width, opt.y + opt.height], MK: { R: rot }, AP: { N: ctx.register(ap) } });
+        const ref = ctx.register(sig);
+        page.node.addAnnot(ref);
+        form.acroForm.addField(ref);
+      }
+    }
+  }
+  form.updateFieldAppearances();
+  for (const fld of auto) {                                  // "Auto" text size: written as 0, so viewers fit the text themselves
+    const da = fld.acroField.getDefaultAppearance() || '';
+    fld.acroField.setDefaultAppearance(da.replace(/[\d.]+(\s+Tf)/, '0$1'));
+  }
+  for (const i of used) pages[i].node.set(N('Tabs'), N('R'));     // Tab goes through the fields in reading order
+  return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+}
+
+/* ---------- the settings panel at the right ---------- */
+function fieldOptions(sel, cur) { return sel.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join(''); }
+function renderFormPanel(force = false) {
+  const el = $('#form-panel');
+  if (!FORM.on) { el.innerHTML = ''; return; }
+  const sel = S.items.filter((i) => isField(i) && S.selected.has(i.id));
+  const key = sel.map((i) => i.id).join(',');
+  if (!force && key === FORM.panelKey) return;
+  if (!force && el.contains(document.activeElement)) return;
+  FORM.panelKey = key;
+  const all = S.items.filter(isField);
+  if (!sel.length) {
+    el.innerHTML = `<h3>Prepare form</h3>
+      <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
+      <p class="fp-hint">Names come from the words next to each field. Fields with the same name share one answer (handy for a job number on every page).
+      Radio buttons placed one after another form a group: only one of them can be chosen.</p>
+      <p class="fp-hint">Del removes, Ctrl+D duplicates (for table rows), arrows nudge. <b>Done</b> writes the form, then you can try it out.</p>
+      <p class="fp-count">${!all.length ? 'No fields yet' : `${all.length} field${all.length === 1 ? '' : 's'} on ${new Set(all.map((i) => i.page)).size} page${new Set(all.map((i) => i.page)).size === 1 ? '' : 's'}`}</p>`;
+    return;
+  }
+  const f = sel[0], one = sel.length === 1, t = f.ftype, texty = ['text', 'multiline', 'date', 'dropdown'].includes(t);
+  const sameT = sel.every((i) => i.ftype === t);
+  const chk = (p, label, tip = '') => `<label class="fp-chk" title="${esc(tip)}"><input type="checkbox" data-p="${p}"${sel.every((i) => i[p]) ? ' checked' : ''}> ${label}</label>`;
+  let h = `<h3>${one ? 'Field settings' : `${sel.length} fields selected`}</h3>`;
+  if (one) {
+    h += `<label>Kind<select data-p="ftype">${fieldOptions(FIELD_TYPES_UI.map(([v, l]) => [v, l]), t)}</select></label>`;
+    h += `<label>${t === 'radio' ? 'Group name' : 'Name'}<input data-p="name" value="${esc(f.name)}" spellcheck="false"></label>`;
+    h += `<div class="fp-hint">${t === 'radio' ? 'Buttons with the same group name: only one can be chosen.' : 'Fields with the same name share one answer.'}</div>`;
+    if (t === 'radio') h += `<label>This button's value<input data-p="opt" value="${esc(f.opt || '')}" spellcheck="false"></label>`;
+    if (t === 'dropdown') h += `<label>Choices (one per line)<textarea data-p="options" rows="5" spellcheck="false">${esc((f.options || []).join('\n'))}</textarea></label>`;
+    if (t === 'text' || t === 'multiline' || t === 'date') h += `<label>Starting text<input data-p="value" value="${esc(f.value || '')}" placeholder="(empty)"></label>`;
+    if (t === 'dropdown') h += `<label>Chosen to start with<select data-p="value">${fieldOptions([['', '(nothing)'], ...(f.options || []).filter(Boolean).map((o) => [o, o])], f.value || '')}</select></label>`;
+    if (t === 'check') h += chk('value', 'Ticked to start with');
+    if (t === 'radio') h += chk('value', 'Chosen to start with');
+    if (t === 'date') h += `<label>Date format<select data-p="dateFmt">${fieldOptions(DATE_FORMATS.map((d) => [d, d]), f.dateFmt)}</select></label>`;
+    if (t === 'text' || t === 'multiline') h += `<label>Most characters<input data-p="maxLen" type="number" min="0" max="9999" value="${f.maxLen || ''}" placeholder="no limit"></label>`;
+  }
+  if (sameT && texty) {
+    h += `<div class="fp-row"><label>Text size<select data-p="fontSize">${fieldOptions([[0, 'Auto'], ...[7, 8, 9, 10, 11, 12, 14, 16, 18].map((n) => [n, n + ' pt'])], f.fontSize || 0)}</select></label>`;
+    h += t !== 'dropdown' ? `<label>Align<select data-p="align">${fieldOptions([[0, 'Left'], [1, 'Centre'], [2, 'Right']], f.align || 0)}</select></label></div>` : '</div>';
+  }
+  if (sel.some((i) => i.ftype !== 'signature')) {
+    h += chk('required', 'Required', 'Adobe asks for it before the form can be sent');
+    h += chk('readOnly', 'Locked (can\'t be changed)', 'Shows its starting value, but nobody can change it');
+  }
+  h += chk('border', 'Thin border', 'A grey outline round the field. Leave it off when the page already has a line or box there');
+  h += `<div class="fp-acts"><button data-act="dup" title="Ctrl+D">Duplicate</button><button data-act="del" class="danger" title="Del">Delete</button></div>`;
+  el.innerHTML = h;
+}
+function formPanelInput(e, commit) {
+  const inp = e.target.closest('[data-p]');
+  if (!inp || !FORM.on) return;
+  const p = inp.dataset.p, sel = S.items.filter((i) => isField(i) && S.selected.has(i.id));
+  if (!sel.length) return;
+  FORM.before ??= JSON.stringify(S.items);
+  let v = inp.type === 'checkbox' ? inp.checked : inp.value;
+  if (p === 'fontSize' || p === 'align' || p === 'maxLen') v = Math.max(0, parseInt(v, 10) || 0);
+  if (p === 'options') v = inp.value.split('\n').map((s) => s.trim()).filter(Boolean);
+  for (const it of sel) {
+    if (p === 'ftype') {
+      const was = it.ftype; it.ftype = v;
+      if (v === 'check' || v === 'radio') { const s = Math.min(it.w, it.h, 14); it.w = it.h = s; it.value = false; if (v === 'radio' && !it.opt) it.opt = 'Choice 1'; }
+      else if (was === 'check' || was === 'radio') { [it.w, it.h] = FIELD_DEFAULT[v]; it.value = ''; }
+      if (v === 'dropdown' && !it.options) it.options = ['Choice 1', 'Choice 2', 'Choice 3'];
+      if (v === 'date' && !it.dateFmt) it.dateFmt = defaultDateFmt();
+      if (v === 'signature') it.border = false;
+    } else if (p === 'value' && it.ftype === 'radio' && v) {
+      for (const o of S.items) if (isField(o) && o.ftype === 'radio' && o.name === it.name) o.value = o === it;
+    } else if (p === 'value' && it.ftype === 'dropdown') it.value = v;
+    else it[p] = v;
+    if (p === 'options' && it.value && !v.includes(it.value)) it.value = '';
+  }
+  S.dirty = true; updateTitle();
+  new Set(sel.map((i) => i.page)).forEach(renderAnnots);
+  if (commit || inp.tagName === 'SELECT' || inp.type === 'checkbox') {
+    if (FORM.before !== JSON.stringify(S.items)) pushBefore(FORM.before);
+    FORM.before = null;
+    if (p === 'ftype' || (p === 'options')) renderFormPanel(true);
+  }
+}
+$('#form-panel').addEventListener('input', (e) => formPanelInput(e, false));
+$('#form-panel').addEventListener('change', (e) => formPanelInput(e, true));
+$('#form-panel').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); e.target.blur(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); viewer.focus({ preventScroll: true }); }
+});
+$('#form-panel').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-act]');
+  if (!a) return;
+  if (a.dataset.act === 'del') deleteSelected();
+  if (a.dataset.act === 'dup') duplicateFields();
+  renderFormPanel(true);
+});
+function duplicateFields() {
+  const sel = S.items.filter((i) => isField(i) && S.selected.has(i.id));
+  if (!sel.length) return;
+  snapshot();
+  const b = sel.reduce((m, i) => Math.max(m, i.y + i.h), -Infinity) - sel.reduce((m, i) => Math.min(m, i.y), Infinity);
+  // a whole radio group copied becomes a new group; a single button copied joins its group
+  const fieldsOf = (n) => S.items.filter((i) => isField(i) && i.ftype === 'radio' && i.name === n);
+  const newGroup = new Map();
+  for (const i of sel) if (i.ftype === 'radio' && !newGroup.has(i.name) && fieldsOf(i.name).every((o) => S.selected.has(o.id))) newGroup.set(i.name, null);
+  const copies = [];
+  for (const i of sel) {                   // the copy goes just below (the next row of a table), with the next number in its name
+    const c = JSON.parse(JSON.stringify(i));
+    c.id = S.nextId++; delete c.src; c.y += b + 6;
+    if (c.ftype !== 'radio') c.name = uniqueName(c.name);
+    else if (newGroup.has(i.name)) c.name = newGroup.get(i.name) ?? newGroup.set(i.name, uniqueName(i.name)).get(i.name);
+    else { const taken = new Set(fieldsOf(c.name).map((o) => o.opt)); let n = 2; while (taken.has(`${i.opt} ${n}`)) n++; c.opt = `${i.opt} ${n}`; c.value = false; }
+    S.items.push(c); copies.push(c);
+  }
+  S.selected = new Set(copies.map((c) => c.id));
+  changed(); renderFormPanel(true);
+}
+function setFieldType(t) {
+  FORM.type = t;
+  document.querySelectorAll('#form-bar [data-ft]').forEach((b) => b.classList.toggle('on', b.dataset.ft === t && S.tool === 'field'));
+  $('#fb-select').classList.toggle('on', S.tool !== 'field');
+}
+$('#form-bar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ft]');
+  if (b) { if (b.dataset.ft !== FORM.type) FORM.lastRadio = null; setTool('field'); setFieldType(b.dataset.ft); status(`${FIELD_TYPES_UI.find((x) => x[0] === b.dataset.ft)[2]}: click on the page, or drag a box. Esc stops.`, 6000); return; }
+  if (e.target.closest('#fb-select')) { setTool('select'); setFieldType(FORM.type); }
+  if (e.target.closest('#fb-cancel')) cancelFormMode();
+  if (e.target.closest('#fb-done')) applyFormMode();
+});
+$('#b-form').onclick = () => (FORM.on ? applyFormMode() : enterFormMode());
+// keys while preparing a form (true = handled)
+function formKey(e, typing) {
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (mod && (k === 's' || k === 'p')) { e.preventDefault(); const shift = e.shiftKey; applyFormMode().then((ok) => ok && (k === 'p' ? printDoc() : shift ? saveAs() : save())); return true; }
+  if (mod && k === 'o') { e.preventDefault(); toast('Finish the form first', 'Done or Cancel at the top right'); return true; }
+  if (typing) return false;
+  if (mod && k === 'd') { e.preventDefault(); duplicateFields(); return true; }
+  if (mod && k === 'a') { e.preventDefault(); setTool('select'); setFieldType(FORM.type); S.selected = new Set(S.items.filter(isField).map((i) => i.id)); renderAllAnnots(); renderFormPanel(true); return true; }
+  if (mod) return false;
+  if (e.key === 'Escape') { e.preventDefault(); if (S.tool === 'field') { setTool('select'); setFieldType(FORM.type); } else { S.selected.clear(); renderAllAnnots(); renderFormPanel(true); } return true; }
+  if (e.key === 'Delete' || e.key === 'Backspace' || e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown' || e.key === '?') return false;
+  if (e.key.length === 1) { e.preventDefault(); return true; }        // no markup tool letters while preparing a form
+  return false;
 }
 
 /* ============================== Comments (sticky notes) ============================== */
@@ -5503,6 +6045,7 @@ function closeDocument() {                    // the last tab was closed: back t
   if (S.pdf) closeDoc(S.pdf);
   if (NOTE) closeNote(true);
   closeFind();
+  if (FORM.on) { FORM.on = false; document.body.classList.remove('form-mode'); }
   Object.assign(S, { signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
@@ -5567,4 +6110,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
