@@ -24,7 +24,7 @@ const HLS = [['highlight', 'Highlight – Draw', 'G'], ['highlightsel', 'Highlig
 const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
 const SHAPES = [
   ['rect', 'Box', 'R'], ['rrect', 'Rounded box', 'O'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
-  ['underline', 'Underline', 'U'], ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
+  ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
   ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
 ];
 const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS].filter((t) => t[2]);
@@ -3446,7 +3446,7 @@ window.addEventListener('blur', closeShapesMenu);
 /* ============================== toolbar wiring ============================== */
 function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
-    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, rounded box, circle, line, arrow, underline, speech bubble, pen, tick, cross, numbered marker">` +
+    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, rounded box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker">` +
       `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
     : id === 'stamp'
     ? `<button class="btn shapes-btn" data-tool="stamp" id="b-stamp" title="Stamps: choose COPY, RECEIVED, PAID or your own wording (C = last used)">` +
