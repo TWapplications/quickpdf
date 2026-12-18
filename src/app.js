@@ -1343,7 +1343,7 @@ function toPage(pg, e) {
 
 viewer.addEventListener('pointerdown', (e) => {
   if (!S.pdf) return;
-  if (e.target.closest('.editor')) return;
+  if (e.target.closest('.editor, .editor-grip')) return;
   if (e.button === 1 || (e.button === 0 && S.tool === 'hand')) {
     e.preventDefault();
     S.drag = { type: 'pan', x: e.clientX, y: e.clientY, sl: viewer.scrollLeft, st: viewer.scrollTop };
@@ -1684,6 +1684,24 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   const it = item || { id: S.nextId++, page: pg.index, kind: 'text', x, y, text: '', color: S.colors.text, size: S.fontSize, ...newTextStyle() };
   ta.value = it.text;
   S.editor = { ta, item: it, isNew: !item, pg, noSnapshot };
+  if (it.kind === 'text') {                         // grip to drag the box while typing (even when it's still empty)
+    const g = document.createElement('div');
+    g.className = 'editor-grip'; g.title = 'Drag to move this text';
+    g.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 1l2.2 2.2H8.8V7h3.9V5.8L15 8l-2.3 2.2V9H8.8v3.8h1.4L8 15l-2.2-2.2h1.4V9H3.3v1.2L1 8l2.3-2.2V7h3.9V3.2H5.8z" fill="currentColor"/></svg>';
+    S.editor.grip = g; pg.el.appendChild(g);
+    g.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();           // keep typing in the box
+      g.setPointerCapture(e.pointerId);
+      const ed = S.editor, start = { cx: e.clientX, cy: e.clientY, x: it.x, y: it.y };
+      if (S.items.includes(it) && !ed.moveSnap) { snapshot(); ed.moveSnap = true; }
+      const move = (ev) => {
+        it.x = start.x + (ev.clientX - start.cx) / S.zoom; it.y = start.y + (ev.clientY - start.cy) / S.zoom;
+        ed.styled = true; styleEditor(); renderAnnots(pg.index);
+      };
+      const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); ta.focus({ preventScroll: true }); };
+      g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+    });
+  }
   styleEditor();
   pg.el.appendChild(ta);
   ta.focus({ preventScroll: true });
@@ -1711,6 +1729,7 @@ function styleEditor() {
                                            background: item.cover ? item.cover.c : '' });
   Object.assign(ta.style, { left: item.x * z - 1 + 'px', top: item.y * z - 1 + 'px', fontSize: item.size * z + 'px',
                             color: item.color, width: (t.w + item.size) * z + 2 + 'px', height: t.h * z + 2 + 'px' });
+  if (S.editor.grip) Object.assign(S.editor.grip.style, { left: item.x * z - 22 + 'px', top: item.y * z - 1 + Math.max(0, (t.h * z + 2 - 20) / 2) + 'px' });
 }
 function commitEditor() {
   const ed = S.editor;
@@ -1718,7 +1737,7 @@ function commitEditor() {
   S.editor = null;
   setTimeout(updateStyleBar, 0);
   const text = ed.ta.value.replace(/\s+$/, '');
-  ed.ta.remove();
+  ed.ta.remove(); ed.grip?.remove();
   const exists = S.items.includes(ed.item);
   if (ed.item.kind === 'bubble') {                    // a bubble stays even when empty
     if (text !== ed.item.text) {

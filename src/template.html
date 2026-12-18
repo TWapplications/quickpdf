@@ -143,6 +143,9 @@ body.tool-draw .page { cursor: crosshair; }
 .editor { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(255,255,255,.35);
           outline: none; resize: none; overflow: hidden; padding: 0; margin: 0; white-space: pre; line-height: 1.2;
           font-family: Helvetica, Arial, sans-serif; min-width: 30px; }
+.editor-grip { position: absolute; z-index: 6; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+               background: var(--accent); color: #fff; border-radius: 5px; cursor: move; box-shadow: 0 1px 4px #0005; touch-action: none; }
+.editor-grip:hover { filter: brightness(1.15); }
 .editor.in-bubble { white-space: pre-wrap; word-wrap: break-word; background: transparent; border-color: #1e88e5aa; min-width: 0; }
 /* ---------- Shapes drop-down ---------- */
 .shapes-btn .caret { margin-left: 5px; font-size: 10px; color: var(--bar-dim); }
