@@ -83,6 +83,13 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #dlg-protect .pr-limits ul { margin: 6px 0 8px; padding-left: 20px; } #dlg-protect .pr-limits li { margin: 2px 0; }
 #dlg-protect .pr-limits .pr-chk { margin: 4px 0 0; }
 #dlg-protect .pr-hint { margin: 0 0 8px; font-size: 12.5px; color: #555; }
+#dlg-protect #pr-lim { border-top: 1px solid #e3e7ee; margin-top: 12px; padding-top: 10px; }
+#dlg-protect #pr-lim-fields { margin-left: 26px; }
+#dlg-protect #pr-lim-fields.off { opacity: .45; pointer-events: none; }
+#dlg-protect .pr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
+#dlg-protect .pr-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #444; font-weight: 600; min-width: 0; }
+#dlg-protect .pr-grid select { font: inherit; font-weight: normal; font-size: 14px; padding: 7px 8px; border: 1px solid #b9c1cc; border-radius: 6px; background: #fff; width: 100%; }
+#dlg-protect #pr-lim-fields .pr-chk { margin: 0 0 10px; }
 #dlg-protect .pr-note { font-size: 12.5px; color: #555; line-height: 1.45; margin: 12px 0 4px; }
 #signed-badge { display: none; margin-right: 12px; color: #9fd3a8; white-space: nowrap; cursor: help; }
 #signed-badge.on { display: inline; }
@@ -242,7 +249,17 @@ body.form-mode #find { right: 302px; }
 #form-panel .fp-tabs input { margin-top: 3px; }
 #form-panel .fp-tabs span { display: flex; flex-direction: column; gap: 1px; }
 #form-panel .fp-tabs small { color: #667; font-size: 12px; }
-body.form-tabs .page, body.form-tabs .page .textLayer span { cursor: pointer; }
+body.form-tabs .page, body.form-tabs .page .textLayer span, body.form-pick .page, body.form-pick .page .textLayer span { cursor: pointer; }
+#form-panel .fp-sec { margin: 16px 0 8px; padding-top: 12px; border-top: 1px solid #dde2ea; font-weight: 700; font-size: 13px; color: #333; }
+#form-panel .fp-sep { margin: 18px 0 0; white-space: nowrap; }
+#form-panel .fp-calc { display: flex; flex-wrap: wrap; gap: 5px; margin: -4px 0 6px; }
+#form-panel .fp-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 3px 2px 8px; border-radius: 12px; background: #e3f3ea; color: #145c35; font-size: 12.5px; }
+#form-panel .fp-chip.bad { background: #fdecea; color: #b3261e; }
+#form-panel .fp-chip button { border: 0; background: none; cursor: pointer; color: inherit; font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 8px; }
+#form-panel .fp-chip button:hover { background: #0001; }
+#form-panel .fp-acts button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+#form-panel .fp-calcmsg { margin-top: 4px; }
+#form-panel > textarea { display: block; width: 100%; box-sizing: border-box; }
 body.form-mode .forms { display: none; }
 body.form-mode :is(#tools, #b-open, #b-pages, #b-hf, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
 body.form-mode #b-form { background: var(--accent); color: #fff; }
@@ -980,6 +997,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Forms</td><td>PDFs with fill-in fields (shown with a light blue tint): click a field and type, tick boxes with a click, Tab goes to the next field. Saving fills in the real form, so Adobe and others see your answers</td></tr>
     <tr><td>Form</td><td>Form (top left) prepares a fill-in form: pick Text, Multi-line, Tick box, Radio button, Drop-down, Date or Signature in the bar, then click on the page or drag a box. Names come from the words next to each field (rename them at the right). Fields with the same name share one answer; radio buttons placed one after another form a group. Ctrl+D duplicates (for table rows). New fields copy the font, size, colour, border and fill of the nearest field already there, so boxes added to an existing form match it; change them in the panel (Font: Helvetica, Times, Courier, or a font the form already includes). Done writes real form fields that Adobe, Edge and phones can fill in; Ctrl+Z undoes it. Fields from other programs can be moved, renamed or deleted too</td></tr>
     <tr><td>Tab order</td><td>In Prepare form, Tab order (in the bar) numbers the fields in the order the Tab key visits them. Pick Rows (left to right, then down) or Columns, or click the fields one after another to set your own order: the first click on a page makes that field number 1. Esc goes back to the fields; Done writes the order into the form</td></tr>
+    <tr><td>Sums &amp; formulas</td><td>In Prepare form, click a text field and use Numbers and sums at the right. Format: Number lets only numbers be typed and shows them with the decimals, currency (£ $ €) and 1,000s you choose. Value: Sum, Product, Average, Smallest or Largest works it out from other fields (Pick the fields on the page, then click them); Formula takes things like Qty1 * Price1 + Qty2 * Price2 (click fields to put their names in). Worked-out fields are locked so nobody types over them. Ctrl+D on a table row copies its sums for the new row, and a total of the row above adds up the new one too. Adobe and Edge do the sums as people type, and so does QuickPDF</td></tr>
     <tr><td>Bookmarks</td><td>The Bookmarks tab (next to Pages) shows a PDF's clickable table of contents; click one to go there. <b>Ctrl+B</b> or + Add adds one for the spot you're looking at (select a heading first to use its words). Double-click or F2 renames, Del deletes, drag to reorder (drop onto the middle of another to put it inside). Saved as real PDF bookmarks that Adobe, Edge and phones show</td></tr>
     <tr><td>Passwords</td><td>A PDF that needs a password asks for it when it opens, and stays protected with the same password when you save. Click the lock at the bottom right to add, change or remove a password. Limits the author set (no printing, no changes…) are kept; to go past them, type the permissions password when asked</td></tr>
     <tr><td>Signed PDFs</td><td>A PDF with a digital signature (certificate) shows 🔏 at the bottom right. Save asks first, because saving over it makes the signature show as invalid: Save as a copy keeps the signed original untouched</td></tr>
@@ -1016,6 +1034,21 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <p id="pr-keep"></p>
   </div>
   <div id="pr-limits"></div>
+  <div id="pr-lim">
+    <label class="pr-chk"><input type="checkbox" id="pr-limit"> Limit what people can do with it</label>
+    <div id="pr-lim-fields">
+      <div class="pr-grid">
+        <label>Changes<select id="pr-change"><option value="none">Not allowed</option><option value="forms">Filling in forms only</option><option value="annotate">Comments and forms only</option><option value="assembly">Arranging pages only</option><option value="all">Allowed</option></select></label>
+        <label>Printing<select id="pr-print"><option value="full">Allowed</option><option value="low">Low quality only</option><option value="none">Not allowed</option></select></label>
+      </div>
+      <label class="pr-chk"><input type="checkbox" id="pr-copy"> Allow copying text and pictures</label>
+      <div class="pr-grid">
+        <label>Permissions password<input type="password" id="pr-opw" autocomplete="new-password" spellcheck="false"></label>
+        <label>Type it again<input type="password" id="pr-opw2" autocomplete="new-password" spellcheck="false"></label>
+      </div>
+      <p class="pr-hint" id="pr-okeep"></p>
+    </div>
+  </div>
   <p class="pr-note">Saved with AES-256 encryption, which Adobe, Edge, Chrome, Mac Preview and phones all open. Keep the password somewhere safe: if it is forgotten, nobody can open the file, QuickPDF included. Changes here take effect when you save.</p>
   <p class="err" id="pr-err"></p>
   <div class="row"><span class="grow"></span><button id="pr-cancel">Cancel</button><button class="primary" id="pr-ok">OK</button></div>

@@ -1309,6 +1309,7 @@ function renderAnnots(pi) {
   if (!pg) return;
   let hl = '', ann = '', sel = '';
   if (FORM.on && FORM.tabView) FORM.tabNums = new Map(tabOrderOf(pi).map((f, i) => [f.id, i + 1]));
+  if (FORM.on && FORM.pick) FORM.pickDeps = new Set(calcDeps(S.items.find((i) => isField(i) && i.name === FORM.pickFor)?.calc));
   for (const it of S.items) {
     if (it.page !== pi) continue;
     if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
@@ -1564,6 +1565,12 @@ viewer.addEventListener('pointerdown', (e) => {
       status(pg.text ? 'Start the drag on a word. (Pictures of text, like scans, can\'t be selected — use the Draw version.)'
                      : 'This page has no selectable text (it may be a scan). Use the Draw version from the Hide menu.', 6000);
     }
+    return;
+  }
+  if (FORM.on && FORM.pick) {                  // picking the fields a sum or formula uses: a click adds one, nothing moves
+    e.preventDefault();
+    const it = hitItem(pg.index, x, y);
+    if (it) calcPick(it);
     return;
   }
   if (FORM.on && FORM.tabView) {               // choosing the tab order: a click numbers the field, nothing moves
@@ -3370,7 +3377,7 @@ function loadQpdf() {
     return { factory, wasmUrl };
   })());
 }
-async function qpdf(args, input) {               // runs qpdf once: { code, out, bytes } (0 fine, 2 error, 3 warnings)
+async function qpdf(args, input, more = {}) {    // runs qpdf once: { code, out, bytes } (0 fine, 2 error, 3 warnings)
   const { factory, wasmUrl } = await loadQpdf();
   let out = '', q, code;
   const keep = [console.log, console.warn, console.error];        // qpdf writes its messages to the console it finds when it starts
@@ -3378,6 +3385,7 @@ async function qpdf(args, input) {               // runs qpdf once: { code, out,
   try {
     q = await factory({ noInitialRun: true, print: (s) => (out += s + '\n'), printErr: (s) => (out += s + '\n'), locateFile: () => wasmUrl });
     q.FS.writeFile('/in.pdf', input);
+    for (const [name, b] of Object.entries(more)) q.FS.writeFile('/' + name, b);
     code = q.callMain(args);
   } catch (e) { code = typeof e?.status === 'number' ? e.status : 2; if (typeof e?.status !== 'number') out += String(e); }
   finally { [console.log, console.warn, console.error] = keep; }
@@ -3447,7 +3455,7 @@ function askPassword({ title, text, ok = 'OK', err = '' }) {       // the typed 
     $('#pass-ok').onclick = () => done(inp.value);
     $('#pass-cancel').onclick = () => done(null);
     inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); done(inp.value); } };
-    d.onclose = () => res(null);
+    d.onclose = () => { if (!d.open) res(null); };   // Esc; not the late close event of the last prompt (it can come after this one opens)
     d.showModal();
     inp.focus();
   });
@@ -3487,6 +3495,11 @@ async function lockAllows(what) {               // 'save' or 'print'
 const randomPassword = () => bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
 async function protect(bytes, L = S.lock) {      // the saved file, encrypted again as it was (AES-256)
   if (!L || (!L.user && !L.perms)) return bytes;
+  if (L.perms && !L.owner && L.orig) {           // limits we can't change: the file keeps the author's own encryption, and so their permissions password
+    const r = await qpdf([`--copy-encryption=/orig.pdf`, `--encryption-file-password=${L.user || ''}`, '/in.pdf', '/out.pdf'], bytes, { 'orig.pdf': L.orig });
+    if (r.bytes) return r.bytes;
+    console.warn('copy encryption', r.out);
+  }
   const p = L.perms || { print: 'full', all: true, annotate: true, forms: true, assembly: true, extract: true };
   const modify = p.all ? 'all' : p.annotate ? 'annotate' : p.forms ? 'form' : p.assembly ? 'assembly' : 'none';
   const owner = L.owner || (L.perms ? randomPassword() : L.user);
@@ -3514,7 +3527,15 @@ async function openProtect() {
   if (!S.pdf) return;
   const d = $('#dlg-protect'), L = S.lock || { user: '', owner: null, perms: null, plain: S.baseBytes, orig: null };
   const locked = () => !!(L.perms && !L.owner);       // changing the open password needs the permissions password
-  let keepLimits = true;
+  const setLimits = () => {                          // the limits as they are now (or a starting point for new ones)
+    const p = L.perms, hasForm = S.fieldById?.size > 0;
+    $('#pr-limit').checked = !!p;
+    $('#pr-change').value = !p ? (hasForm ? 'forms' : 'none') : p.all ? 'all' : p.annotate ? 'annotate' : p.forms ? 'forms' : p.assembly ? 'assembly' : 'none';
+    $('#pr-change option[value=assembly]').hidden = $('#pr-change').value !== 'assembly';
+    $('#pr-print').value = p?.print || 'full';
+    $('#pr-copy').checked = p ? !!p.extract : true;
+    $('#pr-opw').value = $('#pr-opw2').value = '';
+  };
   const draw = () => {
     const on = $('#pr-on').checked;
     $('#pr-on').disabled = locked();
@@ -3522,23 +3543,26 @@ async function openProtect() {
     for (const el of ['#pr-pw', '#pr-pw2']) $(el).disabled = !on || locked();
     $('#pr-keep').textContent = L.user ? 'Leave these empty to keep the current password.' : '';
     let h = '';
-    if (L.perms) {
-      h = `<div class="pr-limits"><b>Limits set by the author</b><ul>${permsText(L.perms).map(([k, v]) => `<li>${k}: ${v}</li>`).join('')}</ul>`;
-      h += L.owner ? `<label class="pr-chk"><input type="checkbox" id="pr-limit"${keepLimits ? ' checked' : ''}> Keep these limits when saving</label>`
-                   : `<p class="pr-hint">QuickPDF keeps these limits. To change them or the password, unlock with the permissions password.</p>
-                      <button id="pr-owner">Enter permissions password…</button>`;
-      h += '</div>';
+    if (locked()) {
+      h = `<div class="pr-limits"><b>Limits set by the author</b><ul>${permsText(L.perms).map(([k, v]) => `<li>${k}: ${v}</li>`).join('')}</ul>
+           <p class="pr-hint">QuickPDF keeps these limits. To change them or the password, unlock with the permissions password.</p>
+           <button id="pr-owner">Enter permissions password…</button></div>`;
     }
     $('#pr-limits').innerHTML = h;
+    $('#pr-lim').hidden = locked();
+    $('#pr-lim-fields').classList.toggle('off', !$('#pr-limit').checked);
+    $('#pr-okeep').textContent = (L.perms && L.owner ? 'Leave these empty to keep the current permissions password. ' : '')
+      + 'It is what lifts the limits, and isn\'t needed to open the file. Adobe, Edge and most PDF apps follow these limits; a few apps ignore them.';
     $('#pr-owner')?.addEventListener('click', async () => {
       const oc = d.onclose; d.onclose = null; d.close();          // step out for the password, then come back
-      if (await askOwner('changing its password or limits')) L.owner = S.lock.owner;
+      if (await askOwner('changing its password or limits')) { L.owner = S.lock.owner; setLimits(); }
       d.showModal(); d.onclose = oc; draw();
     });
-    $('#pr-limit')?.addEventListener('change', (e) => { keepLimits = e.target.checked; });
   };
   $('#pr-on').checked = !!L.user; $('#pr-pw').value = $('#pr-pw2').value = ''; $('#pr-err').textContent = '';
   $('#pr-on').onchange = draw;
+  $('#pr-limit').onchange = draw;
+  setLimits();
   draw();
   const res = await new Promise((ok) => {
     $('#pr-ok').onclick = () => {
@@ -3547,21 +3571,34 @@ async function openProtect() {
         if (!a && !L.user) { $('#pr-err').textContent = 'Type a password.'; return; }
         if (a !== b) { $('#pr-err').textContent = 'The two passwords are different.'; return; }
       }
+      const user = locked() ? L.user : on ? a || L.user : '';
+      let perms = locked() ? L.perms : null, owner = L.owner;
+      if (!locked() && $('#pr-limit').checked) {
+        const o1 = $('#pr-opw').value, o2 = $('#pr-opw2').value, ch = $('#pr-change').value;
+        if (!o1 && !L.owner) { $('#pr-err').textContent = 'Type a permissions password: it is what lifts the limits.'; $('#pr-opw').focus(); return; }
+        if (o1 !== o2) { $('#pr-err').textContent = 'The two permissions passwords are different.'; return; }
+        owner = o1 || L.owner;
+        if (user && owner === user) { $('#pr-err').textContent = 'Use a different permissions password from the open password, or anyone who can open the file could lift the limits.'; return; }
+        perms = { print: $('#pr-print').value, all: ch === 'all', annotate: ch === 'annotate', forms: ch === 'forms' || ch === 'annotate',
+                  assembly: ch === 'assembly' || ch === 'all', extract: $('#pr-copy').checked };
+      }
       d.onclose = null; d.close();
-      ok({ user: locked() ? L.user : on ? a || L.user : '', perms: L.perms && (keepLimits || !L.owner) ? L.perms : null });
+      ok({ user, perms, owner });
     };
     $('#pr-cancel').onclick = () => { d.onclose = null; d.close(); ok(null); };
-    d.onclose = () => ok(null);
+    d.onclose = () => { if (!d.open) ok(null); };
     d.showModal();
     ($('#pr-on').checked && !locked() ? $('#pr-pw') : $('#pr-ok')).focus();
   });
-  if (!res || (res.user === L.user && res.perms === L.perms)) return;
-  S.lock = res.user || res.perms ? { ...L, user: res.user, perms: res.perms } : (L.orig ? { ...L, user: '', perms: null } : null);
+  if (!res || (res.user === L.user && JSON.stringify(res.perms) === JSON.stringify(L.perms) && res.owner === L.owner)) return;
+  const limitsNew = JSON.stringify(res.perms) !== JSON.stringify(L.perms);
+  S.lock = res.user || res.perms ? { ...L, user: res.user, perms: res.perms, owner: res.perms ? res.owner : null }
+                                 : (L.orig ? { ...L, user: '', perms: null, owner: null } : null);
   DRAFT.bytes = null;                              // the recovery copy is written again, protected the new way
   S.dirty = true; updateTitle(); showLock();
   const what = res.user ? (L.user && res.user !== L.user ? 'The new password' : 'The password') : 'No password';
-  status(`${what}${res.perms ? ' and the author\'s limits' : ''} will be used when you save (Ctrl+S).`, 8000);
-  toast(res.user ? '🔒 Password set' : '🔓 Password removed', 'save to apply it to the file', 4000);
+  status(`${what}${res.perms ? ' and the limits' : ', with no limits,'} will be used when you save (Ctrl+S).`, 8000);
+  toast(limitsNew && !(res.user !== L.user) ? (res.perms ? '🔒 Limits set' : '🔓 Limits removed') : res.user ? '🔒 Password set' : '🔓 Password removed', 'save to apply it to the file', 4000);
 }
 $('#lock-badge').onclick = openProtect;
 $('#lock-badge').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProtect(); } };
@@ -3614,7 +3651,7 @@ function askSigned() {                       // 'copy', 'over' or 'cancel'
     $('#signed-copy').onclick = () => done('copy');
     $('#signed-over').onclick = () => done('over');
     $('#signed-cancel').onclick = () => done('cancel');
-    d.onclose = () => ok('cancel');
+    d.onclose = () => { if (!d.open) ok('cancel'); };
     d.showModal();
     $('#signed-copy').focus();
   });
@@ -5164,6 +5201,186 @@ $('#nav-find').onclick = openFind;
 // see-through boxes laid over the fields take the typing. Saving writes the answers into the real form
 // (with pdf.js), so Adobe and other programs see them as filled-in fields.
 const AM = () => (FORM.on ? S.pdfjs.AnnotationMode.ENABLE_FORMS : S.pdfjs.AnnotationMode.ENABLE_STORAGE);   // preparing a form: fields drawn by us
+/* ============================== calculated fields and number formats ============================== */
+// A field can work out its value from other fields: the sum, product, average, smallest or largest of a list
+// (Adobe's AFSimple_Calculate), or a formula such as "Qty1 * Price1 + Qty2 * Price2" (Adobe's simplified field
+// notation, kept between BVCALC and EVCALC so Adobe's own form editor shows it too). Adobe and Edge run the
+// script; QuickPDF reads the same definitions and does the sums itself (it never runs a file's scripts).
+// Number formats are Adobe's AFNumber_Format: decimals, 1,000s separators and a currency sign.
+const CALC_OPS = { SUM: 'Sum (+)', PRD: 'Product (×)', AVG: 'Average', MIN: 'Smallest', MAX: 'Largest', F: 'Formula' };
+const NUM_DEFAULT = { dec: 2, sep: 0, neg: 0, cur: '', pre: true };
+const jsq = (t) => JSON.stringify(String(t));                     // a JavaScript string
+const sfnName = (n) => n.replace(/[\s+\-*/()\\]/g, (c) => '\\' + c); // a field name written in a formula
+function calcTokens(expr) {
+  const out = [];
+  let i = 0;
+  while (i < expr.length) {
+    const c = expr[i], s = i;
+    if (/\s/.test(c)) { i++; continue; }
+    if ('+-*/()'.includes(c)) { out.push({ t: 'op', v: c, s, e: ++i }); continue; }
+    const m = /^(\d+(\.\d*)?|\.\d+)/.exec(expr.slice(i));
+    if (m && !/[\p{L}_]/u.test(expr[i + m[0].length] || '')) { i += m[0].length; out.push({ t: 'num', v: +m[0], s, e: i }); continue; }
+    let name = '';
+    while (i < expr.length && !/[\s+\-*/()]/.test(expr[i])) { if (expr[i] === '\\' && i + 1 < expr.length) i++; name += expr[i++]; }
+    out.push({ t: 'name', v: name, s, e: i });
+  }
+  return out;
+}
+function calcParse(expr) {                     // the formula as a tree; throws with a plain-words reason
+  const tk = calcTokens(expr || '');
+  let i = 0;
+  const fail = (m) => { throw new Error(m); };
+  const prim = () => {
+    const t = tk[i++];
+    if (!t) fail('The formula stops too soon.');
+    if (t.t === 'num') return { n: t.v };
+    if (t.t === 'name') return { f: t.v };
+    if (t.v === '(') { const e = sum(); if (tk[i++]?.v !== ')') fail('A bracket is not closed.'); return e; }
+    if (t.v === '-') return { op: 'neg', a: prim() };
+    if (t.v === '+') return prim();
+    fail(`"${t.v}" is in the wrong place.`);
+  };
+  const prod = () => { let a = prim(); while (tk[i]?.t === 'op' && '*/'.includes(tk[i].v)) { const op = tk[i++].v; a = { op, a, b: prim() }; } return a; };
+  const sum = () => { let a = prod(); while (tk[i]?.t === 'op' && '+-'.includes(tk[i].v)) { const op = tk[i++].v; a = { op, a, b: prod() }; } return a; };
+  if (!tk.length) fail('The formula is empty.');
+  const e = sum();
+  if (i < tk.length) {
+    const t = tk[i];
+    fail(t.v === ')' ? 'There is a ) without a (.' : t.t === 'op' ? `"${t.v}" is in the wrong place.`
+      : `Two names or numbers in a row ("${tk[i - 1]?.v} ${t.v}"). A name with a space needs a \\ before the space: pick fields on the page to put them in for you.`);
+  }
+  return e;
+}
+function calcNames(a, out = []) { if (a.f !== undefined) out.push(a.f); if (a.a) calcNames(a.a, out); if (a.b) calcNames(a.b, out); return out; }
+function calcEval(a, get) {
+  if (a.n !== undefined) return a.n;
+  if (a.f !== undefined) return get(a.f) ?? 0;
+  if (a.op === 'neg') return -calcEval(a.a, get);
+  const x = calcEval(a.a, get), y = calcEval(a.b, get);
+  return a.op === '+' ? x + y : a.op === '-' ? x - y : a.op === '*' ? x * y : x / y;
+}
+function calcCompile(a) {
+  if (a.n !== undefined) return String(a.n);
+  if (a.f !== undefined) return `AFMakeNumber(getField(${jsq(a.f)}).value)`;
+  if (a.op === 'neg') return `-(${calcCompile(a.a)})`;
+  return `(${calcCompile(a.a)} ${a.op} ${calcCompile(a.b)})`;
+}
+function calcDeps(c) {
+  if (!c) return [];
+  if (c.op === 'F') { try { return calcNames(calcParse(c.expr)); } catch (e) { return []; } }
+  return c.fields || [];
+}
+function renameInCalc(c, map) {                 // fields were renamed (Map old → new): formulas and lists follow
+  if (!c || !map.size) return;
+  if (c.fields) c.fields = c.fields.map((n) => map.get(n) ?? n);
+  if (c.op === 'F' && c.expr) {
+    let x = c.expr;
+    for (const t of calcTokens(c.expr).reverse()) if (t.t === 'name' && map.has(t.v)) x = x.slice(0, t.s) + sfnName(map.get(t.v)) + x.slice(t.e);
+    c.expr = x;
+  }
+}
+function calcSummary(c) {
+  if (c.op === 'JS') return '= (script)';
+  if (c.op === 'F') return '= ' + (c.expr || '…');
+  return `= ${CALC_OPS[c.op].replace(/ \(.*/, '').toLowerCase()} of ${c.fields.length === 1 ? c.fields[0] : c.fields.length + ' fields'}`;
+}
+function calcFromJs(js) {
+  if (!js) return null;
+  const sfn = js.match(/BVCALC([\s\S]*?)EVCALC/);
+  if (sfn) return { op: 'F', expr: sfn[1].trim() };
+  const m = js.match(/^\s*AFSimple_Calculate\(\s*["'](SUM|PRD|AVG|MIN|MAX)["']\s*,\s*(?:new\s+Array\s*\(([\s\S]*?)\)|\[([\s\S]*?)\])\s*\)\s*;?\s*$/);
+  if (m) {
+    const list = m[2] ?? m[3] ?? '', fields = [];
+    for (const q of list.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g)) fields.push((q[1] ?? q[2]).replace(/\\(.)/g, '$1'));
+    return { op: m[1], fields };
+  }
+  return { op: 'JS', js };                       // a script of its own: kept as it is
+}
+function calcJs(c) {
+  if (c.op === 'JS') return c.js;
+  if (c.op === 'F') return `/** BVCALC ${c.expr.replace(/\*\//g, '* /')} EVCALC **/\nvar v = ${calcCompile(calcParse(c.expr))};\nevent.value = isFinite(v) ? v : "";`;
+  return `AFSimple_Calculate("${c.op}", new Array(${c.fields.map(jsq).join(', ')}));`;
+}
+function calcValue(c, get) {                     // get(name) → a number or null (empty)
+  if (!c || c.op === 'JS') return null;
+  if (c.op === 'F') { try { return calcEval(calcParse(c.expr), get); } catch (e) { return null; } }
+  const v = c.fields.map((n) => get(n) ?? 0);
+  if (!v.length) return null;
+  if (c.op === 'SUM') return v.reduce((a, b) => a + b, 0);
+  if (c.op === 'PRD') return v.reduce((a, b) => a * b, 1);
+  if (c.op === 'AVG') return v.reduce((a, b) => a + b, 0) / v.length;
+  return c.op === 'MIN' ? Math.min(...v) : Math.max(...v);
+}
+function numFromJs(js) {
+  const m = js?.match(/AFNumber_Format\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*["']((?:[^"'\\]|\\.)*)["']\s*,\s*(true|false)\s*\)/);
+  return m ? { dec: +m[1], sep: +m[2], neg: +m[3], cur: m[4].replace(/\\(.)/g, '$1'), pre: m[5] === 'true' } : null;
+}
+function numJs(n, kind) {
+  return `AFNumber_${kind}(${n.dec}, ${n.sep}, ${n.neg || 0}, 0, ${jsq(n.cur || '')}, ${n.pre !== false});`;
+}
+function parseNum(s, n = null) {                 // what someone typed ("£1,234.50") as a number; null when empty or not a number
+  let t = String(s ?? '').trim();
+  if (!t) return null;
+  if (n && (n.sep === 2 || n.sep === 3)) t = t.replace(/\./g, '').replace(',', '.');
+  const neg = /^\(.*\)$/.test(t) || /-/.test(t);
+  t = t.replace(/[^\d.]/g, '');
+  if (!t || t === '.') return null;
+  const v = parseFloat(t);
+  return Number.isFinite(v) ? (neg ? -v : v) : null;
+}
+function fmtNumber(v, n) {
+  if (v == null || !Number.isFinite(v)) return '';
+  const [ip, fp] = Math.abs(v).toFixed(Math.min(10, n.dec)).split('.');
+  const group = n.sep === 0 ? ',' : n.sep === 2 ? '.' : '', point = n.sep === 2 || n.sep === 3 ? ',' : '.';
+  let s = (group ? ip.replace(/\B(?=(\d{3})+(?!\d))/g, group) : ip) + (fp ? point + fp : '');
+  if (n.cur) s = n.pre !== false ? n.cur + s : s + n.cur;
+  return v < 0 && +Math.abs(v).toFixed(n.dec) !== 0 ? (n.neg === 2 || n.neg === 3 ? `(${s})` : '-' + s) : s;
+}
+// the order to work fields out in: anything a field uses comes before it (a loop is left where it is)
+function calcOrder(names, depsOf) {
+  const out = [], state = new Map(), set = new Set(names);
+  const visit = (n) => {
+    if (state.get(n)) return;
+    state.set(n, 1);
+    for (const d of depsOf(n)) if (set.has(d)) visit(d);
+    out.push(n);
+  };
+  names.forEach(visit);
+  return out;
+}
+
+/* ---------- doing the sums while someone fills in the form ---------- */
+function fieldNumber(name) {
+  const ws = S.allFields?.get(name);
+  if (!ws?.length) return null;
+  const w = ws[0];
+  if (w.type === 'checkbox' || w.type === 'radiobutton') {      // a ticked box counts as its value ("5"), else nothing
+    const on = ws.find((o) => fieldValue(o) === true);
+    return on ? parseNum(on.exportValues) : null;
+  }
+  return parseNum(fieldValue(w), w.num);
+}
+function runCalcs() {                            // → the pages whose results changed
+  const pages = new Set();
+  for (const name of S.calcOrder || []) {
+    const ws = S.allFields.get(name), w0 = ws[0];
+    const v = calcValue(w0.calc, fieldNumber);
+    const raw = v == null || !Number.isFinite(v) ? '' : String(+v.toFixed(10));
+    for (const w of ws) {
+      if (fieldValue(w) === raw) continue;
+      storeField(w, raw);
+      pages.add(w.page);
+      if (w.el && w.el !== document.activeElement) w.el.value = w.num && raw !== '' ? fmtNumber(+raw, w.num) : raw;
+    }
+  }
+  return pages;
+}
+let calcTimer = 0;
+function calcSoon() {                            // typing: the totals follow a moment later
+  if (!S.calcOrder?.length) return;
+  clearTimeout(calcTimer);
+  calcTimer = setTimeout(() => { const p = runCalcs(); if (p.size) refreshFieldPages(p); }, 120);
+}
 const FIELD_TYPES = new Set(['text', 'checkbox', 'radiobutton', 'combobox', 'listbox']);
 S.fields = new Map(); S.fieldById = new Map(); S.formVals = {};
 let formToken = 0;
@@ -5173,16 +5390,24 @@ async function loadFormFields(vals = null) {
   let objs = null;
   try { objs = await pdf.getFieldObjects(); } catch (e) { console.warn('form fields', e); }
   if (pdf !== S.pdf || token !== S.docToken || mine !== formToken) return 0;
+  S.allFields = new Map(); S.calcOrder = [];
+  const jsOf = (f, k) => { const a = f.actions instanceof Map ? f.actions.get(k) : f.actions?.[k]; return Array.isArray(a) ? a.join('\n') : a || ''; };
   for (const [name, list] of (objs instanceof Map ? [...objs] : Object.entries(objs || {}))) {   // a Map in pdf.js 6
     for (const f of list) {
-      if (!FIELD_TYPES.has(f.type) || !f.editable || f.hidden || !f.rect || !(f.page >= 0) || !S.pages[f.page]) continue;
+      if (!FIELD_TYPES.has(f.type)) continue;
       const w = { ...f, name };
+      if (f.type === 'text') { w.num = numFromJs(jsOf(f, 'Format')); w.calc = calcFromJs(jsOf(f, 'Calculate')); if (w.calc?.op === 'JS') w.calc = null; }
+      if (!S.allFields.has(name)) S.allFields.set(name, []);
+      S.allFields.get(name).push(w);
+      if (!f.editable || f.hidden || !f.rect || !(f.page >= 0) || !S.pages[f.page]) continue;
       if (!S.fields.has(f.page)) S.fields.set(f.page, []);
       S.fields.get(f.page).push(w);
       S.fieldById.set(w.id, w);
     }
   }
-  if (vals) for (const [id, v] of Object.entries(vals)) { const w = S.fieldById.get(id); if (w) storeField(w, v); }
+  const calcs = [...S.allFields].filter(([, ws]) => ws[0].calc).map(([n]) => n);
+  S.calcOrder = calcOrder(calcs, (n) => calcDeps(S.allFields.get(n)[0].calc));
+  if (vals) { for (const [id, v] of Object.entries(vals)) { const w = S.fieldById.get(id); if (w) storeField(w, v); } runCalcs(); }
   S.fieldTabs = S.fieldById.size ? await fieldTabOrder(S.baseBytes) : null;
   if (pdf !== S.pdf || token !== S.docToken || mine !== formToken) return 0;
   for (const pg of S.pages) placeFields(pg);
@@ -5195,7 +5420,11 @@ function fieldValue(w) {                      // what the field holds now: text,
   if (w.type === 'text') return w.value || '';
   return w.value ?? '';
 }
-function storeField(w, v) { S.formVals[w.id] = v; S.pdf.annotationStorage.setValue(w.id, { value: v }); }
+function storeField(w, v) {                    // a number field keeps the number, and shows it formatted ("£1,234.50")
+  S.formVals[w.id] = v;
+  const n = w.num && typeof v === 'string' ? parseNum(v, w.num) : null;
+  S.pdf.annotationStorage.setValue(w.id, n == null ? { value: v } : { value: v, formattedValue: fmtNumber(n, w.num) });
+}
 function sameName(w) { const out = []; for (const list of S.fields.values()) for (const o of list) if (o.name === w.name) out.push(o); return out; }
 function setField(w, v, from = null) {         // a change by the user: the same field elsewhere follows
   const pages = new Set();
@@ -5284,17 +5513,18 @@ pagesEl.addEventListener('input', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w || w.type !== 'text') return;
   setField(w, el.value, el);
+  calcSoon();
 });
 pagesEl.addEventListener('change', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w) return;
-  if (w.type === 'text') refreshFieldPages(sameName(w).map((o) => o.page));
-  else if (w.type === 'combobox' || w.type === 'listbox') refreshFieldPages(setField(w, el.value, el));
+  if (w.type === 'text') refreshFieldPages(new Set([...sameName(w).map((o) => o.page), ...runCalcs()]));
+  else if (w.type === 'combobox' || w.type === 'listbox') refreshFieldPages(new Set([...setField(w, el.value, el), ...runCalcs()]));
 });
 pagesEl.addEventListener('click', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w || (w.type !== 'checkbox' && w.type !== 'radiobutton')) return;
-  refreshFieldPages(setField(w, w.type === 'radiobutton' ? true : !fieldValue(w)));
+  refreshFieldPages(new Set([...setField(w, w.type === 'radiobutton' ? true : !fieldValue(w)), ...runCalcs()]));
 });
 pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-field'); if (el) el.classList.add('editing'); });
 pagesEl.addEventListener('focusout', (e) => {
@@ -5334,7 +5564,7 @@ const FIELD_DEFAULT = { text: [160, 18], multiline: [240, 56], check: [12, 12], 
 const FIELD_WORD = { text: 'Text', multiline: 'Text', check: 'Tick box', radio: 'Choice', dropdown: 'List', date: 'Date', signature: 'Signature' };
 const DATE_FORMATS = ['dd/mm/yyyy', 'mm/dd/yyyy', 'yyyy-mm-dd', 'd mmm yyyy'];
 const FIELD_PROPS = ['ftype', 'name', 'opt', 'options', 'value', 'fontSize', 'align', 'maxLen', 'dateFmt', 'required', 'readOnly', 'border',
-                     'font', 'color', 'bc', 'bw', 'bg'];
+                     'font', 'color', 'bc', 'bw', 'bg', 'num', 'calc', 'aaJs'];
 // the fonts every PDF reader has built in: [name shown, pdf-lib name, CSS for the preview, weight]
 const STD_FONTS = {
   Helv: ['Helvetica', 'Helvetica', 'Helvetica, Arial, sans-serif', 400], HeBo: ['Helvetica Bold', 'HelveticaBold', 'Helvetica, Arial, sans-serif', 700],
@@ -5386,6 +5616,9 @@ function fieldSvg(it, z) {
   } else if (it.ftype === 'date') out += txt(it.value || it.dateFmt || 'dd/mm/yyyy', ax, an, it.value ? ink : '#8a96a8');
   else if (it.ftype === 'signature') out += txt('Sign here', it.x + 4, 'start', '#8a96a8', false);
   else if ((it.ftype === 'text' || it.ftype === 'multiline') && it.value) out += txt(it.value, ax, an, ink);
+  else if (it.calc) out += txt(calcSummary(it.calc), ax, an, '#8a96a8', false);
+  if (FORM.pick && it.name === FORM.pickFor) out += `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="none" stroke="#e8710a" stroke-width="2" stroke-dasharray="4 2" vector-effect="non-scaling-stroke"/>`;
+  else if (FORM.pick && FORM.pickDeps?.has(it.name)) out += `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="rgb(30 158 87 / 0.28)" stroke="#1e9e57" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
   // the name, in a small tag above the box
   const tag = (it.name || '?') + (it.ftype === 'radio' && it.opt ? ` = ${it.opt}` : '') + (it.required ? ' *' : '');
   const ts = Math.min(9.5 / z, 14);                     // about the same size on screen at any zoom
@@ -5534,9 +5767,13 @@ async function importFormFields(bytes) {
       if (f instanceof P.PDFTextField) {
         type = f.isMultiline() ? 'multiline' : 'text';
         const aa = f.acroField.dict.lookup(N('AA'));
-        const js = aa instanceof P.PDFDict ? aa.lookup(N('F')) : null, code = js instanceof P.PDFDict ? js.lookup(N('JS')) : null;
-        const s = code && (code.decodeText ? code.decodeText() : code instanceof P.PDFRawStream ? new TextDecoder().decode(code.contents) : '');
-        const fm = s && s.match(/AFDate_FormatEx\(\s*"([^"]+)"/);
+        const jsAt = (k) => {                   // the field's script for one moment: F format, K keystroke, C calculate, V validate
+          const a = aa instanceof P.PDFDict ? aa.lookup(N(k)) : null, c = a instanceof P.PDFDict ? a.lookup(N('JS')) : null;
+          try { return !c ? '' : c.decodeText ? c.decodeText() : c instanceof P.PDFRawStream ? new TextDecoder().decode(P.decodePDFRawStream(c).decode()) : ''; }
+          catch (e) { return ''; }
+        };
+        f.__aa = { F: jsAt('F'), K: jsAt('K'), C: jsAt('C'), V: jsAt('V') };
+        const fm = f.__aa.F.match(/AFDate_FormatEx\(\s*"([^"]+)"/);
         if (fm) type = 'date';
         f.__date = fm ? fm[1] : null;
       } else if (f instanceof P.PDFCheckBox) type = 'check';
@@ -5561,6 +5798,12 @@ async function importFormFields(bytes) {
         if (type === 'text' || type === 'multiline' || type === 'date') {
           Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0 });
           if (type === 'date') it.dateFmt = f.__date;
+          const a = f.__aa, keep = {};                // number format and sums; scripts we don't know stay as they are
+          it.num = type === 'date' ? null : numFromJs(a.F);
+          it.calc = calcFromJs(a.C);
+          if (type !== 'date' && !it.num) { if (a.F) keep.F = a.F; if (a.K) keep.K = a.K; }
+          if (a.V) keep.V = a.V;
+          it.aaJs = Object.keys(keep).length ? keep : null;
         } else if (type === 'check') it.value = f.isChecked();
         else if (type === 'radio') { it.opt = opts[wi] ?? `Choice ${wi + 1}`; it.value = f.getSelected() === it.opt; }
         else if (type === 'dropdown') { it.options = opts.slice(); it.value = f.getSelected()[0] || ''; }
@@ -5571,7 +5814,7 @@ async function importFormFields(bytes) {
       orig.push({ name, sig: fieldSig(its) });
     } catch (e) { console.warn('field left as it is', e); }
   }
-  return { items, orig, drFonts };
+  return { items, orig, drFonts, allNames: new Set(fields.map((f) => { try { return f.getName(); } catch (e) { return ''; } })) };
 }
 function formRepaint() {
   for (const pg of S.pages) { pg.gen = (pg.gen || 0) + 1; pg.baseScale = 0; if (pg.detail) pg.detailScale = 0; }
@@ -5587,7 +5830,7 @@ async function enterFormMode(restore = null) {
     if (!restore && Object.keys(S.formVals).length) await loadBaseBytes(await currentBytes(), S.items);   // typed answers stay
     const scan = await importFormFields(S.baseBytes);
     const imp = restore ? { items: [], orig: restore.orig || [] } : scan;
-    Object.assign(FORM, { on: true, bytes: S.baseBytes, orig: imp.orig, drFonts: scan.drFonts, undoLen: S.undo.length, redoBefore: S.redo, lastRadio: null,
+    Object.assign(FORM, { on: true, bytes: S.baseBytes, orig: imp.orig, drFonts: scan.drFonts, allNames: scan.allNames, pick: false, undoLen: S.undo.length, redoBefore: S.redo, lastRadio: null,
                           itemsBefore: JSON.stringify(S.items.filter((i) => !isField(i))), panelKey: null });
     S.redo = [];
     S.items.push(...imp.items);
@@ -5606,7 +5849,7 @@ async function enterFormMode(restore = null) {
 }
 function leaveFormMode() {
   FORM.on = false;
-  setTabView(false);
+  setTabView(false); FORM.pick = false; document.body.classList.remove('form-pick');
   document.body.classList.remove('form-mode');
   setTool('select');
   formRepaint();
@@ -5636,6 +5879,27 @@ function formProblems() {
       if (its.filter((i) => i.value).length > 1) its.forEach((i, k) => (i.value = i.value && k === its.findIndex((j) => j.value)));
     } else if (its[0].ftype === 'dropdown' && !(its[0].options || []).filter((o) => o.trim()).length) probs.push([`The drop-down list "${name}" has no choices yet.`, its]);
   }
+  // sums and formulas: something to work from, names that exist, and no field that ends up using itself
+  const calcd = new Map();
+  for (const it of fields) if (it.calc && it.calc.op !== 'JS' && !calcd.has(it.name)) calcd.set(it.name, it);
+  for (const [name, it] of calcd) {
+    const c = it.calc;
+    if (c.op === 'F') { try { calcParse(c.expr); } catch (e) { probs.push([`The formula in "${name}": ${e.message}`, [it]]); continue; } }
+    else if (!c.fields.length) { probs.push([`"${name}" is set to work out a ${CALC_OPS[c.op].replace(/ \(.*/, '').toLowerCase()}, but has no fields to work from yet: pick them on the page.`, [it]]); continue; }
+    const missing = [...new Set(calcDeps(c))].filter((n) => !fieldNameExists(n));
+    if (missing.length) probs.push([`"${name}" uses ${missing.map((m) => `"${m}"`).join(', ')}, but there is no field called that.`, [it]]);
+  }
+  for (const [name, it] of calcd) {
+    if (probs.some((x) => x[0].includes('its own value'))) break;   // one loop is enough to say
+    const todo = [...calcDeps(it.calc)], seen = new Set();
+    while (todo.length) {
+      const n = todo.pop();
+      if (n === name) { probs.push([`"${name}" ends up using its own value, so it can never be worked out. Take it out of the fields it works from.`, [it]]); break; }
+      if (seen.has(n)) continue;
+      seen.add(n);
+      todo.push(...calcDeps(calcd.get(n)?.calc));
+    }
+  }
   return probs;
 }
 // write the fields into the PDF (pdf-lib) and reopen it
@@ -5663,6 +5927,8 @@ async function applyFormMode() {
     leaveFormMode();
     S.items = others;
     await loadBaseBytes(bytes, others);
+    const sums = runCalcs();
+    if (sums.size) refreshFieldPages(sums);
     S.undo.push(entry); S.redo = [];
     goToPage(cur);
     status(`Form ready: ${n} field${n === 1 ? '' : 's'}. Click a field to try it. Save to keep it. Ctrl+Z undoes the form changes.`, 9000);
@@ -5731,7 +5997,7 @@ async function writeFormFields(srcBytes, fields) {
                           borderColor: f.border ? P.rgb(...hexRgb(f.bc || FIELD_STYLE.bc)) : undefined, borderWidth: bw } };
   };
   const common = (fld, f0) => { if (f0.required) fld.enableRequired(); if (f0.readOnly) fld.enableReadOnly(); };
-  const jsAction = (code) => ctx.obj({ S: 'JavaScript', JS: P.PDFString.of(code) });
+  const jsAction = (code) => ctx.obj({ S: 'JavaScript', JS: P.PDFHexString.fromText(code) });   // any character, nothing to escape
   for (const [name, its] of groups) {
     const f0 = its[0], type = f0.ftype;
     if (type === 'text' || type === 'multiline' || type === 'date') {
@@ -5746,11 +6012,16 @@ async function writeFormFields(srcBytes, fields) {
       for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); lastWidget(fld, f); }
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
+      const acts = {};
       if (type === 'date') {
         const fmt = f0.dateFmt || defaultDateFmt();
-        fld.acroField.dict.set(N('AA'), ctx.obj({ F: jsAction(`AFDate_FormatEx("${fmt}");`), K: jsAction(`AFDate_KeystrokeEx("${fmt}");`) }));
+        Object.assign(acts, { F: `AFDate_FormatEx("${fmt}");`, K: `AFDate_KeystrokeEx("${fmt}");` });
         fld.acroField.dict.set(N('TU'), P.PDFHexString.fromText(`${name} (${fmt})`));
-      }
+      } else if (f0.num) Object.assign(acts, { F: numJs(f0.num, 'Format'), K: numJs(f0.num, 'Keystroke') });
+      else Object.assign(acts, f0.aaJs?.F ? { F: f0.aaJs.F } : {}, f0.aaJs?.K ? { K: f0.aaJs.K } : {});
+      if (f0.aaJs?.V) acts.V = f0.aaJs.V;
+      if (f0.calc) acts.C = calcJs(f0.calc);
+      if (Object.keys(acts).length) fld.acroField.dict.set(N('AA'), ctx.obj(Object.fromEntries(Object.entries(acts).map(([k, v]) => [k, jsAction(v)]))));
     } else if (type === 'check') {
       const fld = form.createCheckBox(name);
       for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); lastWidget(fld, f); }
@@ -5792,6 +6063,15 @@ async function writeFormFields(srcBytes, fields) {
       }
     }
   }
+  // the order fields are worked out in (the form's /CO): a field after the ones it uses
+  const calcd = [...new Set(fields.filter((f) => f.calc).map((f) => f.name))], ours = new Set(fields.map((f) => f.name));
+  const nameOf = new Map();
+  for (const fl of form.getFields()) { try { nameOf.set(fl.ref.tag, fl.getName()); } catch (e) { /* ignore */ } }
+  const oldCo = af.lookup(N('CO')) instanceof P.PDFArray ? af.lookup(N('CO')).asArray() : [];
+  const others = oldCo.filter((r) => r instanceof P.PDFRef && nameOf.has(r.tag) && !ours.has(nameOf.get(r.tag)));   // fields we don't show (buttons…)
+  const seed = [...oldCo.map((r) => nameOf.get(r?.tag)).filter((n) => calcd.includes(n)), ...calcd];
+  const co = [...others, ...calcOrder([...new Set(seed)], (n) => calcDeps(fields.find((f) => f.name === n)?.calc)).map((n) => { try { return form.getField(n).ref; } catch (e) { return null; } }).filter(Boolean)];
+  if (co.length) af.set(N('CO'), ctx.obj(co)); else af.delete(N('CO'));
   form.updateFieldAppearances();
   // tab order: on the pages with new fields, or on every page with fields when the order was changed
   const mode = tabMode(fields), again = tabSigOf(fields) !== FORM.tabSig;
@@ -5846,6 +6126,7 @@ function freezeTabs() {                              // the order as it stands b
   setTabMode('M');
 }
 function setTabView(on) {
+  if (on && FORM.pick) { FORM.pick = false; document.body.classList.remove('form-pick'); }
   FORM.tabView = on; FORM.tabNext = null;
   document.body.classList.toggle('form-tabs', on);
   $('#fb-tabs')?.classList.toggle('on', on);
@@ -5930,6 +6211,7 @@ function renderFormPanel(force = false) {
     if (t === 'radio') h += chk('value', 'Chosen to start with');
     if (t === 'date') h += `<label>Date format<select data-p="dateFmt">${fieldOptions(DATE_FORMATS.map((d) => [d, d]), f.dateFmt)}</select></label>`;
     if (t === 'text' || t === 'multiline') h += `<label>Most characters<input data-p="maxLen" type="number" min="0" max="9999" value="${f.maxLen || ''}" placeholder="no limit"></label>`;
+    if (t === 'text') h += calcPanel(f);
   }
   if (sel.every((i) => ['text', 'multiline', 'date', 'dropdown'].includes(i.ftype))) {
     const std = fieldOptions(Object.entries(STD_FONTS).map(([k, v]) => [k, v[0]]), f.font || 'Helv');
@@ -5962,6 +6244,63 @@ function renderFormPanel(force = false) {
   el.innerHTML = h;
   showSample();
 }
+function fieldNameExists(n) { return S.items.some((i) => isField(i) && i.name === n) || !!FORM.allNames?.has(n); }
+function calcMsg(expr) {
+  if (!expr?.trim()) return 'Use + - * / and brackets with field names and numbers, e.g. Qty1 * Price1. Click fields on the page to put their names in.';
+  try {
+    const names = [...new Set(calcNames(calcParse(expr)))], missing = names.filter((n) => !fieldNameExists(n));
+    return missing.length ? `There is no field called ${missing.map((m) => `"${m}"`).join(', ')}.` : `✓ Uses ${names.length} field${names.length === 1 ? '' : 's'}.`;
+  } catch (e) { return e.message; }
+}
+function calcPanel(f) {
+  const n = f.num, c = f.calc;
+  let h = `<div class="fp-sec">Numbers and sums</div>
+    <div class="fp-row"><label>Format<select data-p="numOn" title="Number: only numbers can be typed, and they show with the decimals and currency you choose">${fieldOptions([['', 'Text'], ['1', 'Number']], n ? '1' : '')}</select></label>`;
+  if (n) h += `<label>Decimals<select data-p="numDec">${fieldOptions([0, 1, 2, 3].map((d) => [d, String(d)]), n.dec)}</select></label>`;
+  h += '</div>';
+  if (n) {
+    const curs = [['', 'None'], ['£', '£'], ['$', '$'], ['€', '€']];
+    if (n.cur && !curs.some((x) => x[0] === n.cur)) curs.push([n.cur, n.cur]);
+    h += `<div class="fp-row"><label>Currency<select data-p="numCur">${fieldOptions(curs, n.cur || '')}</select></label>
+      <label class="fp-chk fp-sep" title="Commas between thousands"><input type="checkbox" data-p="numSep"${n.sep === 0 || n.sep === 2 ? ' checked' : ''}> 1,000s</label></div>
+      <div class="fp-hint">Shows as ${esc(fmtNumber(1234.5, n))}</div>`;
+  }
+  h += `<label>Value<select data-p="calcOp" title="Typed in by whoever fills in the form, or worked out from other fields">${
+    fieldOptions([['', 'Typed in'], ...Object.entries(CALC_OPS), ...(c?.op === 'JS' ? [['JS', 'Its own script']] : [])], c?.op || '')}</select></label>`;
+  if (c && c.op !== 'F' && c.op !== 'JS') {
+    h += `<div class="fp-calc">${c.fields.length ? c.fields.map((nm) => `<span class="fp-chip${fieldNameExists(nm) ? '' : ' bad'}" title="${fieldNameExists(nm) ? '' : 'There is no field called this'}">${esc(nm)}<button data-act="calc-rm" data-n="${esc(nm)}" title="Take it out">×</button></span>`).join('')
+      : '<span class="fp-hint">No fields yet: pick them on the page.</span>'}</div>`;
+  }
+  if (c?.op === 'F') h += `<textarea data-p="calcExpr" rows="2" spellcheck="false" placeholder="Qty1 * Price1 + Qty2 * Price2">${esc(c.expr || '')}</textarea><div class="fp-hint fp-calcmsg">${esc(calcMsg(c.expr))}</div>`;
+  if (c?.op === 'JS') h += '<div class="fp-hint">This field works out its value with a script of its own. It is kept as it is.</div>';
+  if (c && c.op !== 'JS') h += `<div class="fp-acts"><button data-act="calc-pick" class="${FORM.pick ? 'on' : ''}" title="${FORM.pick ? 'Esc' : 'Then click fields on the page'}">${
+    FORM.pick ? 'Done picking' : c.op === 'F' ? 'Click fields to put them in' : 'Pick the fields on the page'}</button></div>`;
+  return h;
+}
+function setPick(on, name = null) {
+  FORM.pick = on; FORM.pickFor = on ? name : null;
+  document.body.classList.toggle('form-pick', on);
+  renderAllAnnots(); renderFormPanel(true);
+}
+function calcPick(it) {
+  const targets = S.items.filter((i) => isField(i) && i.name === FORM.pickFor && i.calc);
+  if (!targets.length) { setPick(false); return; }
+  if (it.name === FORM.pickFor) { status('A field can\'t use its own value. Click the fields it works from.', 4000); return; }
+  snapshot();
+  const c0 = targets[0].calc;
+  let msg;
+  if (c0.op === 'F') {
+    const e = (c0.expr || '').trimEnd(), expr = e + (!e ? '' : /[+\-*/(]$/.test(e) ? ' ' : ' + ') + sfnName(it.name);
+    targets.forEach((t) => (t.calc = { ...t.calc, expr }));
+    msg = `Put ${it.name} in the formula. Change the + to * - or / in the box if you need to.`;
+  } else {
+    const has = c0.fields.includes(it.name), fields = has ? c0.fields.filter((n) => n !== it.name) : [...c0.fields, it.name];
+    targets.forEach((t) => (t.calc = { ...t.calc, fields }));
+    msg = has ? `Took ${it.name} out.` : `Added ${it.name} (${fields.length} field${fields.length === 1 ? '' : 's'}).`;
+  }
+  changed(); renderFormPanel(true);
+  status(msg + ' Esc when you\'re done.', 6000);
+}
 function showSample() {
   const smp = $('#form-panel .fp-sample'), f = S.items.find((i) => isField(i) && S.selected.has(i.id));
   if (!smp || !f) return;
@@ -5977,7 +6316,8 @@ function formPanelInput(e, commit) {
   if (!sel.length) return;
   FORM.before ??= JSON.stringify(S.items);
   let v = inp.type === 'checkbox' ? inp.checked : inp.value;
-  if (p === 'fontSize' || p === 'align' || p === 'maxLen' || p === 'bw') v = Math.max(0, parseInt(v, 10) || 0);
+  if (p === 'fontSize' || p === 'align' || p === 'maxLen' || p === 'bw' || p === 'numDec') v = Math.max(0, parseInt(v, 10) || 0);
+  if (p === 'name' && sel.length === 1) FORM.renameFrom ??= sel[0].name;
   if (p === 'options') v = inp.value.split('\n').map((s) => s.trim()).filter(Boolean);
   for (const it of sel) {
     if (p === 'ftype') {
@@ -5987,7 +6327,17 @@ function formPanelInput(e, commit) {
       if (v === 'dropdown' && !it.options) it.options = ['Choice 1', 'Choice 2', 'Choice 3'];
       if (v === 'date' && !it.dateFmt) it.dateFmt = defaultDateFmt();
       if (v === 'signature') it.border = false;
-    } else if (p === 'value' && it.ftype === 'radio' && v) {
+    } else if (p === 'numOn') it.num = v ? { ...NUM_DEFAULT, ...(it.num || {}) } : null;
+    else if (p === 'numDec' || p === 'numCur') { if (it.num) it.num = { ...it.num, [p === 'numDec' ? 'dec' : 'cur']: v }; }
+    else if (p === 'numSep') { if (it.num) it.num = { ...it.num, sep: v ? 0 : 1 }; }
+    else if (p === 'calcOp') {
+      const was = it.calc;
+      if (!v) it.calc = null;
+      else if (v === 'F') it.calc = { op: 'F', expr: was?.op === 'F' ? was.expr : (was?.fields || []).map(sfnName).join(' + ') };
+      else if (v !== 'JS') it.calc = { op: v, fields: was?.fields || (was?.op === 'F' ? [...new Set(calcDeps(was))] : []) };
+      if (v && !was) { it.readOnly = true; it.num ||= { ...NUM_DEFAULT }; }   // worked out: nobody types in it
+    } else if (p === 'calcExpr') { if (it.calc) it.calc = { ...it.calc, expr: v.replace(/\s*\n\s*/g, ' ') }; }
+    else if (p === 'value' && it.ftype === 'radio' && v) {
       for (const o of S.items) if (isField(o) && o.ftype === 'radio' && o.name === it.name) o.value = o === it;
     } else if (p === 'value' && it.ftype === 'dropdown') it.value = v;
     else if (p === 'bgOn') it.bg = v ? $('#form-panel [data-p=bg]')?.value || '#ffffff' : '';
@@ -5996,11 +6346,20 @@ function formPanelInput(e, commit) {
     if (p === 'options' && it.value && !v.includes(it.value)) it.value = '';
   }
   S.dirty = true; updateTitle();
+  if (p === 'calcExpr') { const m = $('#form-panel .fp-calcmsg'); if (m) m.textContent = calcMsg(v); }
+  if (p === 'name' && commit && FORM.renameFrom != null) {        // formulas and sums that used the old name follow
+    const from = FORM.renameFrom, to = sel[0].name.trim();
+    FORM.renameFrom = null;
+    if (to && from !== to && !S.items.some((i) => isField(i) && i.name === from)) {
+      for (const o of S.items) if (isField(o) && o.calc) renameInCalc(o.calc, new Map([[from, to]]));
+    }
+  }
   new Set(sel.map((i) => i.page)).forEach(renderAnnots);
+  if (p === 'calcOp' || p === 'numOn') { if (!sel[0].calc && FORM.pick) setPick(false); renderAllAnnots(); }
   if (commit || inp.tagName === 'SELECT' || inp.type === 'checkbox') {
     if (FORM.before !== JSON.stringify(S.items)) pushBefore(FORM.before);
     FORM.before = null;
-    if (['ftype', 'options', 'border', 'bgOn'].includes(p)) renderFormPanel(true);
+    if (['ftype', 'options', 'border', 'bgOn', 'numOn', 'numDec', 'numCur', 'numSep', 'calcOp'].includes(p)) renderFormPanel(true);
   }
   showSample();
 }
@@ -6014,6 +6373,17 @@ $('#form-panel').addEventListener('click', (e) => {
   const a = e.target.closest('[data-act]');
   if (!a) return;
   if (a.dataset.act === 'tab-close') { setTabView(false); return; }
+  if (a.dataset.act === 'calc-pick') {
+    const f = S.items.find((i) => isField(i) && S.selected.has(i.id));
+    if (FORM.pick || !f) setPick(false);
+    else { setPick(true, f.name); status(f.calc?.op === 'F' ? 'Click the fields to put in the formula, in order. Esc when you\'re done.' : 'Click the fields to add up (click again to take one out). Esc when you\'re done.', 7000); }
+    return;
+  }
+  if (a.dataset.act === 'calc-rm') {
+    snapshot();
+    for (const i of S.items) if (isField(i) && S.selected.has(i.id) && i.calc?.fields) i.calc = { ...i.calc, fields: i.calc.fields.filter((n) => n !== a.dataset.n) };
+    changed(); renderFormPanel(true); return;
+  }
   if (a.dataset.act === 'tab-again') { FORM.tabNext = null; renderAllAnnots(); renderFormPanel(true); status('Click the field that should be number 1.', 5000); return; }
   if (a.dataset.act === 'del') deleteSelected();
   if (a.dataset.act === 'dup') duplicateFields();
@@ -6037,8 +6407,22 @@ function duplicateFields() {
     else { const taken = new Set(fieldsOf(c.name).map((o) => o.opt)); let n = 2; while (taken.has(`${i.opt} ${n}`)) n++; c.opt = `${i.opt} ${n}`; c.value = false; }
     S.items.push(c); copies.push(c);
   }
+  // a copied row works from the copied row (Amount2 = Qty2 * Price2), and a total of the row above takes in the new one
+  const map = new Map();
+  sel.forEach((i, k) => { if (i.name !== copies[k].name && i.ftype !== 'radio') map.set(i.name, copies[k].name); });
+  let grew = 0;
+  if (map.size) {
+    for (const c of copies) if (c.calc) renameInCalc(c.calc, map);
+    const copied = new Set(sel.map((i) => i.name));
+    for (const o of S.items) {
+      if (!isField(o) || !o.calc?.fields || copied.has(o.name) || copies.includes(o)) continue;
+      const add = o.calc.fields.filter((n) => map.has(n) && !o.calc.fields.includes(map.get(n))).map((n) => map.get(n));
+      if (add.length) { o.calc = { ...o.calc, fields: [...o.calc.fields, ...add] }; grew++; }
+    }
+  }
   S.selected = new Set(copies.map((c) => c.id));
   changed(); renderFormPanel(true);
+  if (grew) status(`Copied. ${grew === 1 ? 'The total' : grew + ' totals'} that added up the row above now add${grew === 1 ? 's' : ''} up the new row too.`, 6000);
 }
 function setFieldType(t) {
   FORM.type = t;
@@ -6047,8 +6431,8 @@ function setFieldType(t) {
 }
 $('#form-bar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-ft]');
-  if (b) { if (FORM.tabView) setTabView(false); if (b.dataset.ft !== FORM.type) FORM.lastRadio = null; setTool('field'); setFieldType(b.dataset.ft); status(`${FIELD_TYPES_UI.find((x) => x[0] === b.dataset.ft)[2]}: click on the page, or drag a box. Esc stops.`, 6000); return; }
-  if (e.target.closest('#fb-select')) { if (FORM.tabView) setTabView(false); setTool('select'); setFieldType(FORM.type); }
+  if (b) { if (FORM.pick) setPick(false); if (FORM.tabView) setTabView(false); if (b.dataset.ft !== FORM.type) FORM.lastRadio = null; setTool('field'); setFieldType(b.dataset.ft); status(`${FIELD_TYPES_UI.find((x) => x[0] === b.dataset.ft)[2]}: click on the page, or drag a box. Esc stops.`, 6000); return; }
+  if (e.target.closest('#fb-select')) { if (FORM.pick) setPick(false); if (FORM.tabView) setTabView(false); setTool('select'); setFieldType(FORM.type); }
   if (e.target.closest('#fb-tabs')) {
     setTabView(!FORM.tabView);
     if (FORM.tabView) status(S.items.some(isField) ? 'The numbers show the order Tab goes through the fields. Click the fields in turn to change it.' : 'No fields yet: add some first.', 7000);
@@ -6066,6 +6450,7 @@ function formKey(e, typing) {
   if (mod && k === 'd') { e.preventDefault(); duplicateFields(); return true; }
   if (mod && k === 'a') { e.preventDefault(); setTool('select'); setFieldType(FORM.type); S.selected = new Set(S.items.filter(isField).map((i) => i.id)); renderAllAnnots(); renderFormPanel(true); return true; }
   if (mod) return false;
+  if (e.key === 'Escape' && FORM.pick) { e.preventDefault(); setPick(false); return true; }
   if (e.key === 'Escape' && FORM.tabView) { e.preventDefault(); setTabView(false); return true; }
   if (e.key === 'Escape') { e.preventDefault(); if (S.tool === 'field') { setTool('select'); setFieldType(FORM.type); } else { S.selected.clear(); renderAllAnnots(); renderFormPanel(true); } return true; }
   if (e.key === 'Delete' || e.key === 'Backspace' || e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown' || e.key === '?') return false;
