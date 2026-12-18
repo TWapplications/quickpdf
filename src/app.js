@@ -13,7 +13,7 @@
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
   ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', ''],
-  ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['hide', 'Hide', ''],
+  ['pen', 'Pen', ''], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['hide', 'Hide', ''],
 ];
 const HIDES = [                       // the Hide ▾ drop-down: draw a box, or select the words to cover
   ['whiteout', 'Whiteout – Draw', 'W'], ['whiteoutsel', 'Whiteout – Select text', 'Q'],
@@ -22,12 +22,13 @@ const HIDES = [                       // the Hide ▾ drop-down: draw a box, or 
 const HLS = [['highlight', 'Highlight – Draw', 'G'], ['highlightsel', 'Highlight – Select text', 'F']];   // the Highlight ▾ drop-down
 // select-text tools -> the kind of box they make
 const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
-const SHAPES = [
+const SHAPES = [                    // the Shapes ▾ drop-down, in two columns (null = gap at the end of the first)
   ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
-  ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
-  ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
+  ['check', 'Check mark', 'Y'], ['cross', 'Cross', 'N'], ['bubble', 'Speech bubble', 'B'], ['cloud', 'Revision cloud', 'K'], ['marker', 'Numbered marker', 'M'],
 ];
-const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS].filter((t) => t[2]);
+const SHAPE_COL1 = 4, SHAPE_ROWS = 5;            // first column: the outlines; second: the click-to-place marks
+const PENS = [['pen', 'Pen', 'P'], ['hlpen', 'Highlighter pen', 'I']];      // the Pen ▾ drop-down
+const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS, ...PENS].filter((t) => t[2]);
 const TOOL_TIPS = {
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
@@ -40,8 +41,10 @@ const TOOL_TIPS = {
   strike: 'Strikethrough: drag along the middle of the text',
   arrow: 'Arrow: drag from tail to point (hold Shift to snap to 45°)',
   bubble: 'Speech bubble: drag a box (or click), then type. Drag the round handle at the tail tip to point it',
-  pen: 'Freehand pen: draw with the mouse',
-  check: 'Tick: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
+  pen: 'Pen: draw freehand with the mouse',
+  hlpen: 'Highlighter pen: draw a wide see-through stroke, to mark or circle anything',
+  cloud: 'Revision cloud: drag a cloud outline around a change (hold Shift for a square)',
+  check: 'Check mark: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
   marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
   stamp: 'Stamp: click to place, or drag to size it. Stamp ▾ picks a stamp, makes your own (date, signature line) and sets the size. Double-click a stamp to change it',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
@@ -51,12 +54,12 @@ const TOOL_TIPS = {
   redactsel: 'Redact – Select text: drag across words (double-click a word, triple-click a line) and they get a black box. Use "Save redacted copy…" to permanently remove them',
 };
 const DEFAULT_COLORS = {
-  text: '#000000', highlight: '#ffeb3b', rect: '#e53935', rrect: '#e53935', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
+  text: '#000000', highlight: '#ffeb3b', rect: '#e53935', rrect: '#e53935', cloud: '#e53935', hlpen: '#ffeb3b', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
   underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935', stamp: '#d32f2f',
   signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000',
 };
 const SWATCHES = ['#000000', '#e53935', '#1e88e5', '#43a047', '#ffeb3b', '#ff9800', '#ec407a', '#8e24aa', '#ffffff'];
-const BOX_KINDS = new Set(['rect', 'rrect', 'ellipse', 'highlight', 'whiteout', 'redact']);
+const BOX_KINDS = new Set(['rect', 'rrect', 'cloud', 'ellipse', 'highlight', 'whiteout', 'redact']);
 const LINE_KINDS = new Set(['line', 'arrow', 'underline', 'strike']);
 const STAMP_KINDS = new Set(['check', 'cross', 'marker', 'stamp']);     // click to place, keep proportions
 const SQUARE_KINDS = new Set(['signature', ...STAMP_KINDS]);            // resize keeps proportions
@@ -69,11 +72,32 @@ function rotPt(it, x, y, sign = 1) {
 // corner radius of a rounded box: a fifth of the short side, at least 6pt, never more than half of it
 // corner radius of a box (0 = square). 'rrect' is the old Rounded box shape, still shown for files that have one
 const rrectRadius = (it) => { const m = Math.min(Math.abs(it.w), Math.abs(it.h)); return Math.min(m / 2, it.radius ?? (it.kind === 'rrect' ? Math.max(6, m * 0.2) : 0)); };
+// Revision cloud: bumps (arcs bulging outwards) around the box, as cubic Béziers shared by the screen and the PDF.
+const cloudBump = (it) => Math.max(6, Math.min(18, Math.min(Math.abs(it.w), Math.abs(it.h)) / 2));
+function cloudSegs(it) {
+  const { x, y, w, h } = it, d = cloudBump(it), pts = [];
+  const side = (ax, ay, bx, by) => { const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / d)); for (let i = 0; i < n; i++) pts.push([ax + (bx - ax) * i / n, ay + (by - ay) * i / n]); };
+  side(x, y, x + w, y); side(x + w, y, x + w, y + h); side(x + w, y + h, x, y + h); side(x, y + h, x, y);   // clockwise on screen
+  const segs = [];
+  for (let i = 0; i < pts.length; i++) {
+    const A = pts[i], B = pts[(i + 1) % pts.length], c = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    if (c < 1e-6) continue;
+    const r = c * 0.6, ux = (B[0] - A[0]) / c, uy = (B[1] - A[1]) / c, hh = Math.sqrt(r * r - c * c / 4);
+    const cx = (A[0] + B[0]) / 2 - uy * hh, cy = (A[1] + B[1]) / 2 + ux * hh;         // centre on the inside
+    const a0 = Math.atan2(A[1] - cy, A[0] - cx), span = 2 * Math.asin(c / (2 * r)), parts = 2, da = span / parts, k = (4 / 3) * Math.tan(da / 4) * r;
+    for (let j = 0; j < parts; j++) {
+      const t0 = a0 + j * da, t1 = t0 + da;
+      const p0 = [cx + r * Math.cos(t0), cy + r * Math.sin(t0)], p3 = [cx + r * Math.cos(t1), cy + r * Math.sin(t1)];
+      segs.push([p0, [p0[0] - k * Math.sin(t0), p0[1] + k * Math.cos(t0)], [p3[0] + k * Math.sin(t1), p3[1] - k * Math.cos(t1)], p3]);
+    }
+  }
+  return segs;
+}
 // remembered Style settings: corner radius for new rounded boxes, size of new ticks / crosses / markers
 const RADIUS_KEY = 'quickpdf.boxRadius.v1', MARK_SIZE_KEY = 'quickpdf.markSize.v1', MARK_KINDS = new Set(['check', 'cross', 'marker']);
 function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
 function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
-const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen']);
+const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen', 'hlpen']);
 const STAMP_SIZE = { check: 16, cross: 16, marker: 18, stamp: 26 };     // height in points
 const BASE_MAX_PIXELS = 8e6;     // full-page canvas cap; above this, a sharp "detail" canvas covers the visible part
 const MAX_SCALE = 16;
@@ -1066,6 +1090,10 @@ function itemSvg(it, z, inline = false) {
   switch (k) {
     case 'highlight': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}" fill-opacity="0.5"/>`;
     case 'whiteout': case 'redact': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}"/>`;
+    case 'cloud': {
+      const sg = cloudSegs(it);
+      return `<path d="M${sg[0][0].join(' ')}${sg.map((q) => `C${q[1].join(' ')} ${q[2].join(' ')} ${q[3].join(' ')}`).join('')}Z" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linejoin="round"/>`;
+    }
     case 'rect': case 'rrect': { const rr = rrectRadius(it); return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${rr}" ry="${rr}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`; }
     case 'ellipse': return `<ellipse cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}" rx="${it.w / 2}" ry="${it.h / 2}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`;
     case 'line': case 'underline': case 'strike':
@@ -1092,7 +1120,7 @@ function itemSvg(it, z, inline = false) {
     }
     case 'pen': {
       const pts = it.points.length === 1 ? [it.points[0], it.points[0]] : it.points;
-      return `<path d="M${pts.map((p) => p.join(' ')).join('L')}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      return `<path d="M${pts.map((p) => p.join(' ')).join('L')}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"${it.hl ? ' stroke-opacity="0.5" style="mix-blend-mode:multiply"' : ''}/>`;
     }
     case 'check': case 'cross':
       return `<path d="${(k === 'check' ? CHECK_PTS : CROSS_PTS).map((s) => 'M' + s.map(([px, py]) => `${it.x + px * it.w} ${it.y + py * it.h}`).join('L')).join('')}" fill="none" stroke="${c}" stroke-width="${stampWidth(it)}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -1164,7 +1192,7 @@ function renderAnnots(pi) {
   let hl = '', ann = '', sel = '';
   for (const it of S.items) {
     if (it.page !== pi) continue;
-    if (it.kind === 'highlight') hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
+    if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
     if (S.selected.has(it.id)) sel += selectionSvg(it, S.zoom);
   }
   const ed = S.editor?.item;
@@ -1240,9 +1268,10 @@ function hitItem(pi, x, y) {
       if (x >= it.x - tol && x <= it.x + it.w + tol && y >= it.y - tol && y <= it.y + it.h + tol) return it;
       const T = bubbleGeom(it).tail;
       if (T && (distToSeg(x, y, ...T.b1, ...T.tip) <= tol || distToSeg(x, y, ...T.b2, ...T.tip) <= tol)) return it;
-    } else if (it.kind === 'rect' || it.kind === 'rrect') {
-      const inOuter = x >= b.x - tol && x <= b.x + b.w + tol && y >= b.y - tol && y <= b.y + b.h + tol;
-      const inInner = x > b.x + tol && x < b.x + b.w - tol && y > b.y + tol && y < b.y + b.h - tol;
+    } else if (it.kind === 'rect' || it.kind === 'rrect' || it.kind === 'cloud') {
+      const t2 = tol + (it.kind === 'cloud' ? cloudBump(it) * 0.4 : 0);     // a cloud's bumps stick out past the box
+      const inOuter = x >= b.x - t2 && x <= b.x + b.w + t2 && y >= b.y - t2 && y <= b.y + b.h + t2;
+      const inInner = x > b.x + t2 && x < b.x + b.w - t2 && y > b.y + t2 && y < b.y + b.h - t2;
       if (inOuter && !inInner) return it;
     } else if (it.kind === 'ellipse') {
       const a = b.w / 2, bb = b.h / 2, r = Math.hypot((x - b.x - a) / a, (y - b.y - bb) / bb);
@@ -1336,7 +1365,7 @@ function dragHandle(it, i, x, y, shift, orig) {
     if (it.kind === 'signature') it.width = Math.max(1, w / 110);
     return;
   }
-  setBoxFrom(it, ox, oy, x, y, shift && (it.kind === 'rect' || it.kind === 'rrect' || it.kind === 'ellipse'));
+  setBoxFrom(it, ox, oy, x, y, shift && (it.kind === 'rect' || it.kind === 'rrect' || it.kind === 'cloud' || it.kind === 'ellipse'));
 }
 function moveItem(it, orig, dx, dy) {
   if (LINE_KINDS.has(it.kind)) { it.x1 = orig.x1 + dx; it.y1 = orig.y1 + dy; it.x2 = orig.x2 + dx; it.y2 = orig.y2 + dy; }
@@ -1442,11 +1471,13 @@ viewer.addEventListener('pointerdown', (e) => {
     if (hit && hit.kind === 'bubble') { e.preventDefault(); openEditor(pg, hit); return; }
   }
   if (DRAW_TOOLS.has(S.tool)) {
-    const base = { id: S.nextId++, page: pg.index, kind: S.tool, color: S.colors[S.tool], width: S.width, ...(S.dash && LINE_STYLE_KINDS.has(S.tool) ? { dash: S.dash } : {}),
+    const hlp = S.tool === 'hlpen';
+    const base = { id: S.nextId++, page: pg.index, kind: hlp ? 'pen' : S.tool, color: S.colors[S.tool], width: hlp ? S.hlWidth : S.width, ...(hlp ? { hl: true } : {}), ...(S.dash && LINE_STYLE_KINDS.has(S.tool) ? { dash: S.dash } : {}),
                    ...(S.tool === 'rect' && S.radius > 0 ? { radius: S.radius } : {}) };
-    const it = S.tool === 'pen' ? { ...base, points: [[x, y]] }
+    const it = base.kind === 'pen' ? { ...base, points: [[x, y]] }
       : S.tool === 'bubble' ? { ...base, x, y, w: 0, h: 0, text: '', size: S.fontSize, width: Math.max(1, Math.min(S.width, 4)) }
       : BOX_KINDS.has(S.tool) ? { ...base, x, y, w: 0, h: 0 } : { ...base, x1: x, y1: y, x2: x, y2: y };
+    if (hlp) delete it.dash;
     S.drag = { type: 'draw', it, x, y, pg, before: JSON.stringify(S.items) };
     S.items.push(it);
   }
@@ -1469,7 +1500,7 @@ viewer.addEventListener('pointermove', (e) => {
     pg.preview = s > 4 / S.zoom ? `<rect x="${x < d.x ? d.x - w : d.x}" y="${y < d.y ? d.y - s : d.y}" width="${w}" height="${s}" fill="none" stroke="#1e88e5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>` : '';
     renderAnnots(pg.index);
   } else if (d.type === 'draw') {
-    if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'rrect' || d.it.kind === 'ellipse'));
+    if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'rrect' || d.it.kind === 'cloud' || d.it.kind === 'ellipse'));
     else setLineTo(d.it, d.x, d.y, x, y, e.shiftKey);
     renderAnnots(pg.index);
   } else if (d.type === 'move') {
@@ -2039,7 +2070,7 @@ function loadFontkit() {
 
 /* ============================== style bar: font, size, B I U S, thickness, line style ============================== */
 const TEXT_STYLE_KEY = 'quickpdf.textStyle.v1';
-const LINE_STYLE_KINDS = new Set(['rect', 'rrect', 'ellipse', 'line', 'arrow', 'underline', 'strike', 'pen', 'bubble']);
+const LINE_STYLE_KINDS = new Set(['rect', 'rrect', 'cloud', 'ellipse', 'line', 'arrow', 'underline', 'strike', 'pen', 'bubble']);
 function loadTextStyle() {
   try { return { fam: 'std:Helvetica', bold: false, italic: false, underline: false, strike: false, ...JSON.parse(localStorage.getItem(TEXT_STYLE_KEY)) }; }
   catch (e) { return { fam: 'std:Helvetica', bold: false, italic: false, underline: false, strike: false }; }
@@ -2080,7 +2111,8 @@ function fillFontSelect(cur) {
 function updateStyleBar() {
   const t = S.tool, targets = styleTargets();
   const textOn = ['text', 'edittext', 'bubble'].includes(t) || targets.some((i) => i.kind === 'text' || i.kind === 'bubble');
-  const lineOn = (DRAW_TOOLS.has(t) && LINE_STYLE_KINDS.has(t)) || targets.some((i) => LINE_STYLE_KINDS.has(i.kind));
+  const lineOn = t === 'hlpen' || (DRAW_TOOLS.has(t) && LINE_STYLE_KINDS.has(t)) || targets.some((i) => LINE_STYLE_KINDS.has(i.kind));
+  $('#i-dash').style.display = t === 'hlpen' || (targets.length && targets.every((i) => i.hl)) ? 'none' : '';
   $('#sty-text').style.display = textOn ? '' : 'none';
   $('#sty-line').style.display = lineOn ? '' : 'none';
   const cornerOn = t === 'rect' || targets.some((i) => i.kind === 'rect' || i.kind === 'rrect');
@@ -2097,7 +2129,7 @@ function updateStyleBar() {
   const sz = targets.find((i) => i.kind === 'text' || i.kind === 'bubble');
   $('#i-size').value = sz ? +sz.size.toFixed(1) : S.fontSize;
   const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
-  $('#i-width').value = ln ? ln.width : S.width;
+  $('#i-width').value = ln ? ln.width : t === 'hlpen' ? S.hlWidth : S.width;
   $('#i-dash').value = ln ? ln.dash || '' : S.dash || '';
 }
 // change the text style: the text being typed, the selected text, and the style for new text
@@ -2136,6 +2168,8 @@ $('#i-font').onchange = async (e) => {
   if (S.styleTarget && S.items.includes(S.styleTarget)) { S.selected = new Set([S.styleTarget.id]); renderAllAnnots(); }
 };
 S.radius = loadJson(RADIUS_KEY, 0);
+const HLW_KEY = 'quickpdf.hlPenWidth.v1';
+S.hlWidth = loadJson(HLW_KEY, 12);
 S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) };
 $('#i-radius').onchange = (e) => {
   S.radius = clamp(+e.target.value || 0, 0, 200); e.target.value = S.radius; saveJson(RADIUS_KEY, S.radius);
@@ -2207,6 +2241,7 @@ function applyStyleToSelection() {
   for (const i of sel) {
     if (i.kind === 'text') i.size = S.fontSize;
     else if (i.kind === 'bubble') { i.size = S.fontSize; i.width = Math.min(S.width, 6); i.h = Math.max(i.h, bubbleTextHeight(i)); }
+    else if (i.hl) i.width = S.hlWidth;
     else if (!SQUARE_KINDS.has(i.kind) && !['highlight', 'whiteout', 'redact'].includes(i.kind)) i.width = S.width;
   }
   changed();
@@ -2772,6 +2807,13 @@ function itemOps(it, ctx) {
       ops.push(P.setGraphicsState(ctx.hlState()), P.setFillingRgbColor(r, g, b)); rect(it.x, it.y, it.w, it.h); ops.push(P.fill()); break;
     case 'whiteout': case 'redact':
       ops.push(P.setFillingRgbColor(r, g, b)); rect(it.x, it.y, it.w, it.h); ops.push(P.fill()); break;
+    case 'cloud': {
+      const sg = cloudSegs(it);
+      ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width), P.moveTo(...sg[0][0]));
+      for (const q of sg) ops.push(P.appendBezierCurve(...q[1], ...q[2], ...q[3]));
+      ops.push(P.closePath(), P.stroke());
+      break;
+    }
     case 'rect': case 'rrect': {
       const rr = rrectRadius(it);
       if (!(rr > 0)) { ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width)); rect(it.x, it.y, it.w, it.h); ops.push(P.stroke()); break; }
@@ -2816,6 +2858,7 @@ function itemOps(it, ctx) {
       break;
     }
     case 'pen':
+      if (it.hl) ops.push(P.setGraphicsState(ctx.hlState()));
       ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width));
       poly(it.points.length === 1 ? [it.points[0], [it.points[0][0] + 0.01, it.points[0][1]]] : it.points);
       ops.push(P.stroke());
@@ -3388,6 +3431,8 @@ const ico = (body) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="non
 const SHAPE_ICONS = {
   rect: ico('<rect x="4" y="6" width="16" height="12" rx="1"/>'),
   rrect: ico('<rect x="4" y="6" width="16" height="12" rx="4"/>'),
+  cloud: ico('<path d="M7 18a3 3 0 0 1-1.5-5.6A3 3 0 0 1 9 8a3.5 3.5 0 0 1 6.2-.4A3 3 0 0 1 19 11a3 3 0 0 1-.5 6 3 3 0 0 1-4 1.3 3 3 0 0 1-4 .1A3 3 0 0 1 7 18z"/>'),
+  hlpen: ico('<path d="M3 17c3-6 6-9 8-8s-2 7 1 7 4-6 8-7" stroke-width="5" stroke-opacity=".55"/>'),
   ellipse: ico('<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>'),
   line: ico('<line x1="5" y1="19" x2="19" y2="5"/>'),
   arrow: ico('<line x1="5" y1="19" x2="18" y2="6"/><polyline points="10,6 18,6 18,14"/>'),
@@ -3421,7 +3466,7 @@ function updateShapesButton(active) {
   if (!b) return;
   b.classList.toggle('on', active);
   b.querySelector('.ico').innerHTML = SHAPE_ICONS[S.lastShape].replace('width="20" height="20"', 'width="16" height="16"');
-  b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker…';
+  b.title = active ? `Shapes: ${SHAPES.find((s) => s[0] === S.lastShape)[1]} (click for more shapes)` : 'Shapes: box, circle, line, arrow, check mark, cross, speech bubble, revision cloud, numbered marker';
   document.querySelectorAll('#shapes-menu [data-shape]').forEach((m) => m.classList.toggle('on', m.dataset.shape === S.tool));
 }
 function toggleShapesMenu() {
@@ -3433,27 +3478,31 @@ function toggleShapesMenu() {
   m.classList.add('open');
   $('#b-shapes').classList.add('menu-open');
 }
-S.lastHl = 'highlight';
-function updateHlButton() {
-  const b = $('#b-hl');
+// Highlight ▾ and Pen ▾: clicking the button starts the last-used kind and opens a small menu of the kinds
+const DROPS = { hl: { list: HLS, last: 'highlight' }, pen: { list: PENS, last: 'pen' } };
+function updateDropButton(k) {
+  const D = DROPS[k], b = $('#b-' + k);
   if (!b) return;
-  const active = HLS.some((h) => h[0] === S.tool);
-  if (active) S.lastHl = S.tool;
+  const active = D.list.some((h) => h[0] === S.tool);
+  if (active) D.last = S.tool;
   b.classList.toggle('on', active);
-  b.querySelector('.ico').innerHTML = TOOL_ICONS[S.lastHl];
-  document.querySelectorAll('#hl-menu [data-hl]').forEach((m) => m.classList.toggle('on', m.dataset.hl === S.tool));
+  b.querySelector('.ico').innerHTML = TOOL_ICONS[D.last] || SHAPE_ICONS[D.last].replace('width="20" height="20"', 'width="16" height="16"');
+  document.querySelectorAll(`#${k}-menu [data-t]`).forEach((m) => m.classList.toggle('on', m.dataset.t === S.tool));
 }
-function closeHlMenu() { $('#hl-menu').classList.remove('open'); $('#b-hl')?.classList.remove('menu-open'); }
-function toggleHlMenu() {
-  const m = $('#hl-menu');
-  if (m.classList.contains('open')) { closeHlMenu(); return; }
-  if (S.pdf && !HLS.some((h) => h[0] === S.tool)) setTool(S.lastHl);      // clicking Highlight starts highlighting straight away
-  const r = $('#b-hl').getBoundingClientRect();
+const updateHlButton = () => { updateDropButton('hl'); updateDropButton('pen'); };
+function closeDropMenu(k) { $(`#${k}-menu`).classList.remove('open'); $('#b-' + k)?.classList.remove('menu-open'); }
+const closeHlMenu = () => { closeDropMenu('hl'); closeDropMenu('pen'); };
+function toggleDropMenu(k) {
+  const m = $(`#${k}-menu`), D = DROPS[k];
+  if (m.classList.contains('open')) { closeDropMenu(k); return; }
+  closeHlMenu();
+  if (S.pdf && !D.list.some((h) => h[0] === S.tool)) setTool(D.last);
+  const r = $('#b-' + k).getBoundingClientRect();
   m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 300)) + 'px';
   m.style.top = r.bottom + 6 + 'px';
-  m.classList.add('open'); $('#b-hl').classList.add('menu-open');
+  m.classList.add('open'); $('#b-' + k).classList.add('menu-open');
 }
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#hl-menu, #b-hl')) closeHlMenu(); }, true);
+document.addEventListener('pointerdown', (e) => { for (const k in DROPS) if (!e.target.closest(`#${k}-menu, #b-${k}`)) closeDropMenu(k); }, true);
 window.addEventListener('blur', closeHlMenu);
 S.lastHide = 'whiteout';
 function updateHideButton() {
@@ -3482,9 +3531,21 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#shapes
 window.addEventListener('blur', closeShapesMenu);
 
 /* ============================== toolbar wiring ============================== */
+// Full labels when the toolbar fits on one row on this computer (its fonts, zoom and window), otherwise icons only.
+function fitToolbar() {
+  const bar = $('.bar1');
+  if (!bar || !$('#b-settings')) return;
+  bar.classList.remove('compact', 'tiny');
+  const wrapped = () => $('#b-settings').getBoundingClientRect().top > $('#b-open').getBoundingClientRect().top + 8;
+  if (wrapped()) bar.classList.add('compact');
+  if (wrapped()) bar.classList.add('tiny');
+}
+let fitQueued = false;
+window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); }); } });
+document.fonts?.ready.then(fitToolbar);
 function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
-    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, rounded box, circle, line, arrow, speech bubble, pen, tick, cross, numbered marker">` +
+    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, check mark, cross, speech bubble, revision cloud, numbered marker">` +
       `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
     : id === 'stamp'
     ? `<button class="btn shapes-btn" data-tool="stamp" id="b-stamp" title="Stamps: choose COPY, RECEIVED, PAID or your own wording (C = last used)">` +
@@ -3495,19 +3556,22 @@ function buildToolbar() {
     : id === 'highlight'
     ? `<button class="btn shapes-btn" id="b-hl" title="Highlight: draw a see-through box (G), or select the words to highlight (F)">` +
       `<span class="ico"></span><span class="lbl">Highlight</span><span class="caret">▾</span></button>`
+    : id === 'pen'
+    ? `<button class="btn shapes-btn" id="b-pen" title="Pen: draw freehand (P), or with a see-through highlighter pen (I)">` +
+      `<span class="ico"></span><span class="lbl">Pen</span><span class="caret">▾</span></button>`
     : id === 'hide'
     ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
       `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
     : `<button class="btn" data-tool="${id}" title=""${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
-    if (e.target.closest('#b-hl')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleHlMenu(); return; }
+    for (const k in DROPS) if (e.target.closest('#b-' + k)) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleDropMenu(k); return; }
     if (e.target.closest('#b-hide')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); toggleHideMenu(); return; }
     if (e.target.closest('#b-sign')) { closeStampMenu(); toggleSigMenu(); return; }
     if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
   };
-  $('#shapes-menu').innerHTML = SHAPES.map(([id, label, key]) =>
+  $('#shapes-menu').innerHTML = SHAPES.map(([id, label, key], i) => (i === SHAPE_COL1 ? '<div></div>'.repeat(SHAPE_ROWS - SHAPE_COL1) : '') +
     `<button data-shape="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${SHAPE_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
   $('#shapes-menu').onclick = (e) => {
     const b = e.target.closest('[data-shape]');
@@ -3516,6 +3580,7 @@ function buildToolbar() {
     if (S.pdf) setTool(b.dataset.shape); else status('Open a PDF first.', 3000);
   };
   updateShapesButton(false);
+  requestAnimationFrame(fitToolbar);
   $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
     '<div class="sep"></div><button data-act="redacted"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
@@ -3527,20 +3592,26 @@ function buildToolbar() {
     if (S.pdf) setTool(b.dataset.hide); else status('Open a PDF first.', 3000);
   };
   updateHideButton();
-  $('#hl-menu').innerHTML = HLS.map(([id, label, key]) =>
-    `<button data-hl="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
-  $('#hl-menu').onclick = (e) => {
-    const b = e.target.closest('[data-hl]');
-    if (!b) return;
-    closeHlMenu();
-    if (S.pdf) setTool(b.dataset.hl); else status('Open a PDF first.', 3000);
-  };
+  for (const k in DROPS) {
+    $(`#${k}-menu`).innerHTML = DROPS[k].list.map(([id, label, key]) =>
+      `<button data-t="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
+    $(`#${k}-menu`).onclick = (e) => {
+      const b = e.target.closest('[data-t]');
+      if (!b) return;
+      closeHlMenu();
+      if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000);
+    };
+  }
   updateHlButton();
   $('#swatches').innerHTML = SWATCHES.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join(' ');
   $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
   $('#cur-color').oninput = (e) => { const ck = HIDE_SEL[S.tool] || S.tool; if (S.colors[ck]) { S.colors[ck] = e.target.value; markSwatch(e.target.value); } };
   $('#cur-color').onchange = (e) => setColor(e.target.value);
-  $('#i-width').onchange = (e) => { S.width = clamp(+e.target.value || 2, 1, 20); e.target.value = S.width; applyStyleToSelection(); };
+  $('#i-width').onchange = (e) => {
+    const v = clamp(+e.target.value || 2, 1, 40), sel = styleTargets();
+    if (S.tool === 'hlpen' || (sel.length && sel.every((i) => i.hl))) { S.hlWidth = v; saveJson(HLW_KEY, v); } else S.width = v;
+    e.target.value = v; applyStyleToSelection();
+  };
   $('#i-size').onchange = (e) => { S.fontSize = clamp(+e.target.value || 12, 5, 96); e.target.value = S.fontSize; applyStyleToSelection(); };
   $('#b-open').onclick = $('#b-open2').onclick = openDialog;
   $('#b-save').onclick = save;
@@ -3665,7 +3736,7 @@ function nextFile(dir = 1) {
 }
 function updateFileSwitcher() {             // the file tabs
   const n = S.list.length, el = $('#tabs');
-  el.classList.toggle('on', !!S.pdf && n > 0);
+  $('#tabbar').classList.toggle('on', !!S.pdf);      // always there with a PDF open: Style lives at its right end
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
   el.innerHTML = '<div id="tablist">' + S.list.map((e, i) => {
     const cur = i === S.listIdx, mark = cur && S.dirty ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';

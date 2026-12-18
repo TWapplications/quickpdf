@@ -27,11 +27,7 @@ button, select, input { font: inherit; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
 .bar1 { gap: 13px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
 .bar1 > .btn { align-self: center; }
-#corner { margin-left: auto; display: flex; flex-direction: column; justify-content: center; gap: 1px; margin-block: -5px; }   /* settings and help, stacked so they fit beside Style */
-#corner .btn { height: 19px; padding: 0 6px; display: flex; align-items: center; justify-content: center; }
-#corner svg { width: 15px; height: 15px; }
-.pair { flex: 1 0 auto; }
-.pair { display: flex; gap: 8px; align-items: stretch; }   /* Style and Signature stay on the same row */
+#corner { margin-left: auto; display: flex; align-items: center; gap: 2px; }   /* settings and help, far right */
 .grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 3px 6px; }
 .grp .cap { position: absolute; top: -8px; left: 9px; padding: 0 5px; line-height: 14px; border-radius: 4px;
             font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #9aa4b2; background: var(--bar); }
@@ -201,16 +197,16 @@ body.tool-draw .page { cursor: crosshair; }
 #sig-menu .empty { color: var(--bar-dim); padding: 6px 8px; }
 #shapes-menu { position: fixed; z-index: 70; display: none; grid-template-columns: 1fr 1fr; gap: 2px; width: 410px;
                background: #2d323a; border: 1px solid #4a515d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px #0008; }
-#shapes-menu.open { display: grid; }
-#hide-menu, #hl-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
+#shapes-menu.open { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, auto); }
+#hide-menu, #hl-menu, #pen-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
              background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
-#hide-menu.open, #hl-menu.open { display: flex; }
-#hide-menu button, #hl-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
-#hide-menu button:hover, #hl-menu button:hover { background: #3a404a; }
-#hide-menu button.on, #hl-menu button.on { background: var(--accent); color: #fff; }
-#hide-menu .ico, #hl-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
-#hide-menu .name, #hl-menu .name { flex: 1; }
-#hide-menu .key, #hl-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
+#hide-menu.open, #hl-menu.open, #pen-menu.open { display: flex; }
+#hide-menu button, #hl-menu button, #pen-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
+#hide-menu button:hover, #hl-menu button:hover, #pen-menu button:hover { background: #3a404a; }
+#hide-menu button.on, #hl-menu button.on, #pen-menu button.on { background: var(--accent); color: #fff; }
+#hide-menu .ico, #hl-menu .ico, #pen-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
+#hide-menu .name, #hl-menu .name, #pen-menu .name { flex: 1; }
+#hide-menu .key, #hl-menu .key, #pen-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
 #hide-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #shapes-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0;
                       border-radius: 7px; padding: 7px 9px; cursor: pointer; text-align: left; font: inherit; }
@@ -238,9 +234,13 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 #status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #docinfo { display: flex; align-items: center; min-width: 0; max-width: 60%; }
 /* ---------- file tabs (when several files are open) ---------- */
-#tabs { display: none; align-items: flex-end; padding: 6px 8px 0; background: #1b1e23; flex: none; }
+/* the tab bar is shown whenever a PDF is open; Style sits at its right end */
+#tabbar { display: none; flex-wrap: wrap; align-items: flex-end; gap: 14px 10px; padding: 11px 8px 0; background: #1b1e23; flex: none; }
+#tabbar.on { display: flex; }
+#tabs { display: flex; flex: 1; min-width: 160px; align-items: flex-end; }   /* too narrow for both: Style goes under the tabs */
+#tabbar #g-style { flex: none; align-self: center; margin: -3px 0 3px; }
+#tabbar #g-style .cap { background: #1b1e23; }
 #tablist { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-#tabs.on { display: flex; }
 .tab { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 110px; max-width: 240px; height: 32px; padding: 0 6px 0 12px;
        background: #2a2f37; color: #b9c0cb; border: 1px solid #3a404a; border-bottom: 0; border-radius: 8px 8px 0 0; cursor: pointer; font-size: 12.5px; }
 .tab:hover { background: #333944; color: var(--bar-fg); }
@@ -375,7 +375,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #help .about .build, #dlg-settings .about .build { color: #999; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
 @media (max-width: 2000px) { .btn .k { display: none; } }
-@media (max-width: 1180px) { #tools .lbl, .shapes-btn .caret { display: none; } #tools .btn .ico { margin-right: 0; } }   /* narrow window: icons only */
+.bar1.tiny .btn { padding-left: 4px; padding-right: 4px; } .bar1.tiny { gap: 13px 5px; } .bar1.tiny .grp { padding: 3px 3px; }   /* still too wide: tighter */
+.bar1.compact #tools .lbl, .bar1.compact .shapes-btn .caret { display: none; } .bar1.compact #tools .btn .ico { margin-right: 0; }   /* labels don't fit on one row: icons only (set by fitToolbar) */
 </style>
 </head>
 <body class="tool-select">
@@ -398,27 +399,27 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn icon" id="b-undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9,5 4,10 9,15"/><path d="M4 10h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button class="btn icon" id="b-redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15,5 20,10 15,15"/><path d="M20 10H10a6 6 0 0 0 0 12h3"/></svg></button>
   </div>
-  <div class="pair">
+  <div id="corner">
+  <button class="btn icon" id="b-settings" title="Settings: signatures, stamp size, quick saving folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+    <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
+  </div>
+
+</div>
+
+<div id="tabbar">
+<div id="tabs" role="tablist"></div>
   <div class="grp" id="g-style" title="Colour, line width and text size for the current tool or the selected item">
     <span class="cap">Style</span>
     <span id="swatches"></span>
     <input type="color" id="cur-color" title="Custom colour for the current tool">
     <span id="sty-text" class="sty"><select id="i-font" title="Font"></select><input class="num" id="i-size" type="number" min="5" max="96" step="0.5" value="12" title="Text size (5–96)">
       <button class="fmt" id="f-bold" title="Bold"><b>B</b></button><button class="fmt" id="f-italic" title="Italic"><i>I</i></button><button class="fmt" id="f-underline" title="Underline"><u>U</u></button><button class="fmt" id="f-strike" title="Strikethrough"><s>S</s></button></span>
-    <span id="sty-line" class="sty"><span class="label">Thickness</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Thickness of outlines, lines, underlines and arrows (1–20)">
+    <span id="sty-line" class="sty"><span class="label">Thickness</span><input class="num" id="i-width" type="number" min="1" max="40" value="2" title="Thickness of outlines, lines, underlines and arrows (1–20)">
       <select id="i-dash" title="Line style"><option value="">━━ Solid</option><option value="dash">╍╍ Dashed</option><option value="dot">┈┈ Dotted</option></select></span>
     <span id="sty-corner" class="sty"><span class="label">Corners</span><input class="num" id="i-radius" type="number" min="0" max="200" value="0" title="How rounded the box corners are, in points (0 = square)"></span>
     <span id="sty-mark" class="sty"><span class="label">Size</span><button class="fmt" id="mark-minus" title="Smaller">−</button><input class="num" id="i-mark" type="number" min="6" max="144" step="0.5" value="16" title="Size of ticks, crosses and numbered markers (height in points). Applies to the selected ones and the next ones you place"><button class="fmt" id="mark-plus" title="Bigger">+</button></span>
   </div>
-  <div id="corner">
-  <button class="btn icon" id="b-settings" title="Settings: signatures, stamp size, quick saving folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-    <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
-  </div>
-  </div>
-
 </div>
-
-<div id="tabs" role="tablist"></div>
 <div id="main">
 <div id="viewer" tabindex="0">
   <div id="pages"></div>
@@ -579,8 +580,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle). Corners in Style rounds a box's corners</td></tr>
     <tr><td>L / A</td><td>Line / arrow (Shift = snap to 45°)</td></tr>
     <tr><td>B</td><td>Speech bubble: drag (or click) and type. Drag the round handle to point the tail</td></tr>
-    <tr><td>P</td><td>Freehand pen</td></tr>
-    <tr><td>Y / N</td><td>Tick / cross: click to stamp, drag to size</td></tr>
+    <tr><td>P / I</td><td>Pen ▾: freehand pen / see-through highlighter pen (Thickness in Style sets how wide)</td></tr>
+    <tr><td>Y / N</td><td>Check mark / cross: click to place, drag to size. Size − / + in Style sets the size of new ones (and the selected ones)</td></tr>
+    <tr><td>K</td><td>Revision cloud: drag a cloud outline around a change</td></tr>
     <tr><td>M</td><td>Numbered marker: 1, 2, 3… (double-click one to change its number)</td></tr>
     <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
     <tr><td>S / Sign ▾</td><td>Last used signature. The Sign ▾ menu picks another one or adds a new one (drawn, typed in a handwriting font, or a picture)</td></tr>
@@ -603,6 +605,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="ctx-menu" role="menu"></div>
 <div id="hide-menu" role="menu"></div>
 <div id="hl-menu" role="menu"></div>
+<div id="pen-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
