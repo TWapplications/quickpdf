@@ -143,7 +143,7 @@ const META_KEY = 'QuickPDF';
 /* ============================== state ============================== */
 const S = {
   pdfjs: null, pdf: null, pages: [], zoom: 1, tool: 'select',
-  items: [], selected: new Set(), undo: [], redo: [], dirty: false,
+  items: [], selected: new Set(), undo: [], redo: [], dirty: false, bm: [], bmTouched: false,
   fileName: null, fileHandle: null, baseBytes: null,
   colors: { ...DEFAULT_COLORS }, width: 2, fontSize: 12,
   sigs: { fav: null, items: [] }, activeSig: null,
@@ -638,11 +638,17 @@ async function openFile(file, handle = null) {
       for (const n of imp.notes) n.id = ++id;
       items = items.concat(imp.notes); others = imp.others;
     } catch (e) { console.warn('Could not read the comments', e); }
+    const bm = await readOutline(pdf);
+    let outlineMode = false;
+    try { outlineMode = (await pdf.getPageMode()) === 'UseOutlines'; } catch (e) { /* ignore */ }
     if (token !== S.docToken) { closeDoc(pdf); return false; }
     if (S.pdf) closeDoc(S.pdf);
     if (NOTE) closeNote(true);
     Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, others, undo: [], redo: [],
-                       dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes } });
+                       dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false });
+    bmSel = bmCur = null;
+    if (bm.length && outlineMode && sideTab() !== 'bm') setSideTab('bm');      // the file asks to open with its bookmarks showing
+    renderBookmarks();
     showLock();
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
@@ -1039,6 +1045,7 @@ async function pumpTextLayers() {
 function updatePageLabel() {
   if (!S.pages.length) return;
   updateNav(currentPage());
+  bmMarkCurrent();
 }
 
 /* ============================== page previews & page navigator ============================== */
@@ -1325,6 +1332,7 @@ function undo() {
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
   if (!S.undo.length) return;
   if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
+  if (S.undo.at(-1)?.bm !== undefined && !S.undo.at(-1).doc) { bmRestore(S.undo.pop(), S.redo); return; }
   if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
   S.redo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.undo.pop());
@@ -1335,6 +1343,7 @@ function undo() {
 function redo() {
   if (!S.redo.length) return;
   if (S.redo.at(-1)?.hf !== undefined) { S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.redo.pop().hf); changed(); return; }
+  if (S.redo.at(-1)?.bm !== undefined && !S.redo.at(-1).doc) { bmRestore(S.redo.pop(), S.undo); return; }
   if (typeof S.redo.at(-1) === 'object') { restoreDocState(S.redo.pop(), S.undo); return; }
   S.undo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.redo.pop());
@@ -3248,6 +3257,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     const mine = S.items.filter((it) => it.kind !== 'note');
     if (mine.length || S.hf) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: mine, ...(S.hf ? { hf: S.hf } : {}) })));
     if (notes) addNoteAnnots(doc, pages);
+    if (S.bmTouched) writeOutline(doc, S.bm);
     return doc.save({ useObjectStreams: false });
   }
   // Redacted copy: build a brand-new document so nothing from the covered areas survives anywhere in the file.
@@ -3721,7 +3731,8 @@ async function writeDraft() {
   try {
     let meta = { session: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, form: { ...S.formVals },
-                 handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig } : null };
+                 handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig } : null,
+                 bm: S.bmTouched ? JSON.stringify(S.bm) : null };
     const plain = S.baseBytes;
     let bytes = DRAFT.bytes !== plain ? plain : null;
     if (S.lock?.user) {                         // password-protected: the file and the changes are kept encrypted
@@ -3809,6 +3820,7 @@ async function recoverDraft(session) {
   Object.assign(S.images, meta.images || {});
   S.items = JSON.parse(meta.items || '[]');
   S.hf = meta.hf ? JSON.parse(meta.hf) : null;
+  if (meta.bm) { S.bm = JSON.parse(meta.bm); S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); renderBookmarks(); }
   S.nextId = S.items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
   S.undo = []; S.redo = []; S.selected = new Set();
   if (meta.handle) S.fileHandle = meta.handle;
@@ -4007,6 +4019,7 @@ window.addEventListener('keydown', (e) => {
     if (k === 'f' || k === 'g') { e.preventDefault(); k === 'f' ? openFind() : findStep(e.shiftKey ? -1 : 1); return; }
     if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); return; }
     if (k === 'o') { e.preventDefault(); openDialog(); return; }
+    if (k === 'b' && !typing && !S.editor && S.pdf) { e.preventDefault(); addBookmark(); return; }
     if (k === 'p') { e.preventDefault(); printDoc(); return; }
     if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); nextFile(e.key === 'PageDown' ? 1 : -1); return; }
     if (k === '=' || k === '+') { e.preventDefault(); zoomStep(1); return; }
@@ -4557,7 +4570,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     try { const kw = base.getKeywords(); if (kw) out.setKeywords([kw]); } catch (e) { /* ignore */ }
     const bytes = await out.save({ useObjectStreams: false });
     // annotations follow their page; a duplicated page gets its own copy
-    const undoEntry = { doc: src, items: JSON.stringify(S.items) };
+    const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const old = JSON.parse(undoEntry.items), items = [], used = new Set();
     list.forEach((e, n) => {
       if (e.src !== 'doc') return;
@@ -4571,7 +4584,9 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     });
     const n = list.length, gone = old.length - old.filter((it) => used.has(it.page)).length;
     before?.();
+    remapBookmarks(list);                          // the new file has no outline of its own: written from S.bm when saved
     await loadBaseBytes(bytes, items);
+    renderBookmarks();
     S.undo.push(undoEntry); S.redo = [];
     goToPage(goTo);
     if (doneMsg) { status(doneMsg, 5000); return true; }
@@ -4629,9 +4644,11 @@ async function loadBaseBytes(bytes, items) {
   await loadFormFields();
 }
 async function restoreDocState(entry, pushTo) {
-  pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items) });
+  pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched });
   const cur = currentPage();
+  if (entry.bm !== undefined) { S.bm = JSON.parse(entry.bm); S.bmTouched = entry.bmT ?? true; }
   await loadBaseBytes(entry.doc, JSON.parse(entry.items));
+  renderBookmarks();
   goToPage(Math.min(cur, S.pages.length - 1));
 }
 
@@ -6143,12 +6160,13 @@ viewer.addEventListener('scroll', () => placeNotePop(), { passive: true });
 window.addEventListener('resize', () => placeNotePop());
 
 // ---- the Comments panel (beside the page previews) ----
-function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : 'pages'; }
+function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : document.body.classList.contains('side-bm') ? 'bm' : 'pages'; }
 function setSideTab(t) {
   document.body.classList.toggle('side-notes', t === 'notes');
+  document.body.classList.toggle('side-bm', t === 'bm');
   document.querySelectorAll('#side-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.side === t));
   saveJson(SIDE_KEY, t);
-  if (t === 'notes') renderNotesList(); else { navCur = -1; updatePageLabel(); pumpThumbs(); }
+  if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
   scheduleRender(30);
   placeNotePop();
 }
@@ -6201,7 +6219,295 @@ $('#notes-list').addEventListener('click', (e) => {
   }
 });
 $('#side-tabs').onclick = (e) => { const b = e.target.closest('[data-side]'); if (b) setSideTab(b.dataset.side); };
-if (loadJson(SIDE_KEY, 'pages') === 'notes') setSideTab('notes');
+
+/* ============================== Bookmarks (the PDF's outline) ============================== */
+// S.bm: [{ id, title, page, x, y, open, bold, italic, url, kids }], page 0-based, x/y in PDF units (y: the top
+// of what shows; null: the page's top). Read when a file opens; written back only once changed (S.bmTouched).
+let bmUid = 0, bmSel = null, bmCur = null, bmDrag = null;
+function* bmWalk(list = S.bm, depth = 0, parent = null) {
+  for (const b of list) { yield [b, depth, parent, list]; yield* bmWalk(b.kids, depth + 1, b); }
+}
+function bmFind(id) {
+  for (const [b, depth, parent, list] of bmWalk()) if (b.id === id) return { b, depth, parent, list, i: list.indexOf(b) };
+  return null;
+}
+const bmCount = () => { let n = 0; for (const _ of bmWalk()) n++; return n; };
+async function readOutline(pdf) {
+  let raw = null;
+  try { raw = await pdf.getOutline(); } catch (e) { return []; }
+  if (!raw?.length) return [];
+  const refIdx = new Map(), named = new Map(), jobs = [];
+  let n = 0;
+  const pageOf = (ref) => {
+    if (Number.isInteger(ref)) return Promise.resolve(ref);
+    if (!ref || typeof ref !== 'object') return Promise.resolve(null);
+    const k = `${ref.num}R${ref.gen}`;
+    if (!refIdx.has(k)) refIdx.set(k, pdf.getPageIndex(ref).catch(() => null));
+    return refIdx.get(k);
+  };
+  const destOf = async (dest) => {
+    if (typeof dest === 'string') { if (!named.has(dest)) named.set(dest, pdf.getDestination(dest).catch(() => null)); dest = await named.get(dest); }
+    if (!Array.isArray(dest) || !dest.length) return null;
+    const [ref, kind, ...a] = dest, page = await pageOf(ref), k = kind?.name;
+    if (page == null || page < 0 || page >= pdf.numPages) return null;
+    const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+    const [x, y] = k === 'XYZ' ? [a[0], a[1]] : k === 'FitH' || k === 'FitBH' ? [null, a[0]] : k === 'FitR' ? [a[0], a[3]] : k === 'FitV' || k === 'FitBV' ? [a[0], null] : [null, null];
+    return { page, x: num(x), y: num(y) };
+  };
+  const conv = (items, depth) => items.slice(0, 20000).filter(() => ++n <= 20000).map((o) => {
+    const b = { id: ++bmUid, title: String(o.title || '').replace(/\s+/g, ' ').trim() || '(no title)', page: null, x: null, y: null,
+                open: o.count > 0, bold: !!o.bold, italic: !!o.italic, url: o.url || o.unsafeUrl || null, kids: [] };
+    if (o.dest) jobs.push(destOf(o.dest).then((d) => d && Object.assign(b, d)).catch(() => {}));
+    if (o.items?.length && depth < 40) b.kids = conv(o.items, depth + 1);
+    return b;
+  });
+  const out = conv(raw, 0);
+  await Promise.all(jobs);
+  return out;
+}
+// written into the file being saved: a fresh /Outlines in place of the old one
+function writeOutline(doc, bm) {
+  const P = PDFLib, ctx = doc.context, N = (n) => P.PDFName.of(n), pages = doc.getPages();
+  doc.catalog.delete(N('Outlines'));
+  if (!bm.length) return;
+  const shown = (list) => list.reduce((s, b) => s + 1 + (b.open ? shown(b.kids) : 0), 0);
+  const all = (list) => list.reduce((s, b) => s + 1 + all(b.kids), 0);
+  const build = (list, parent) => {
+    const refs = list.map(() => ctx.nextRef());
+    list.forEach((b, i) => {
+      const d = ctx.obj({ Title: P.PDFHexString.fromText(b.title), Parent: parent });
+      if (i > 0) d.set(N('Prev'), refs[i - 1]);
+      if (i < list.length - 1) d.set(N('Next'), refs[i + 1]);
+      if (b.url) d.set(N('A'), ctx.obj({ S: 'URI', URI: P.PDFString.of(b.url) }));
+      else if (b.page != null && pages[b.page]) d.set(N('Dest'), ctx.obj([pages[b.page].ref, N('XYZ'), b.x ?? null, b.y ?? null, null]));
+      if (b.bold || b.italic) d.set(N('F'), ctx.obj((b.italic ? 1 : 0) + (b.bold ? 2 : 0)));
+      if (b.kids.length) {
+        const [first, last] = build(b.kids, refs[i]);
+        d.set(N('First'), first); d.set(N('Last'), last);
+        d.set(N('Count'), ctx.obj(b.open ? shown(b.kids) : -all(b.kids)));
+      }
+      ctx.assign(refs[i], d);
+    });
+    return [refs[0], refs[refs.length - 1]];
+  };
+  const rootRef = ctx.nextRef();
+  const [first, last] = build(bm, rootRef);
+  ctx.assign(rootRef, ctx.obj({ Type: 'Outlines', First: first, Last: last, Count: shown(bm) }));
+  doc.catalog.set(N('Outlines'), rootRef);
+}
+// page changes (Pages view, turning a page): bookmarks follow their page; one on a removed page goes to the next page left
+function remapBookmarks(list) {
+  if (!S.bm.length) return;
+  const map = new Map();
+  list.forEach((e, n) => { if (e.src === 'doc' && !map.has(e.i)) map.set(e.i, n); });
+  const olds = [...map.keys()].sort((a, b) => a - b);
+  for (const [b] of bmWalk()) {
+    if (b.page == null) continue;
+    if (map.has(b.page)) { b.page = map.get(b.page); continue; }
+    const next = olds.find((o) => o > b.page) ?? olds.filter((o) => o < b.page).pop();
+    b.page = next == null ? null : map.get(next); b.y = null; b.x = null;
+  }
+  S.bmTouched = true;
+}
+function bmSnap() {
+  S.undo.push({ bm: JSON.stringify(S.bm), bmT: S.bmTouched });
+  if (S.undo.length > 200) S.undo.shift();
+  S.redo = [];
+}
+function bmRestore(entry, pushTo) {
+  pushTo.push({ bm: JSON.stringify(S.bm), bmT: S.bmTouched });
+  S.bm = JSON.parse(entry.bm); S.bmTouched = entry.bmT ?? true;
+  S.dirty = true; updateTitle(); updateButtons(); renderBookmarks();
+}
+function bmChanged() { S.bmTouched = true; S.dirty = true; updateTitle(); updateButtons(); renderBookmarks(); }
+function bmGo(b) {
+  if (b.url) { if (confirm(`This bookmark is a link to a web page:\n${b.url}\n\nOpen it?`)) window.open(b.url, '_blank', 'noopener'); return; }
+  const pg = S.pages[b.page];
+  if (!pg) { status('This bookmark doesn\'t go to a page in this file.', 4000); return; }
+  const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
+  let vy = 0, vx = null;
+  if (b.y != null || b.x != null) {
+    const p = apply6(pg.transform, b.x ?? 0, b.y ?? pg.h);
+    vy = b.y != null ? Math.max(0, Math.min(pg.h, p[1])) : 0; vx = b.x != null ? p[0] : null;
+  }
+  viewer.scrollTop += r.top + vy * sc - v.top - 6;
+  if (vx != null) { const dx = r.left + vx * sc - v.left; if (dx < 0 || dx > v.width - 60) viewer.scrollLeft += dx - 30; }
+  bmCur = b.id; bmMarkCurrent(true);
+}
+function bmMarkCurrent(force = false) {
+  if (sideTab() !== 'bm' || !S.pdf || !S.bm?.length) return;
+  if (!force) {                              // the section the page in view belongs to: the last bookmark at or before it
+    const cur = currentPage();
+    let best = null;
+    for (const [b] of bmWalk()) if (b.page != null && b.page <= cur && (!best || b.page >= best.page)) best = b;
+    if (!best || best.id === bmCur) return;
+    bmCur = best.id;
+  }
+  let id = bmCur, f = bmFind(id);                 // inside a closed bookmark: mark the one that shows
+  const chain = [];
+  for (let p = f?.parent; p; p = bmFind(p.id)?.parent) chain.unshift(p);
+  const hidden = chain.find((p) => !p.open);
+  if (hidden) id = hidden.id;
+  document.querySelectorAll('#bm-tree .bm-row.cur').forEach((r) => r.classList.remove('cur'));
+  const row = document.querySelector(`#bm-tree .bm-row[data-id="${id}"]`);
+  if (row) { row.classList.add('cur'); if (!force) row.scrollIntoView({ block: 'nearest' }); }
+}
+function renderBookmarks() {
+  $('#bm-count').textContent = S.pdf && S.bm.length ? bmCount() : '';
+  if (sideTab() !== 'bm' || !S.pdf) return;
+  const tree = $('#bm-tree'), top = tree.scrollTop;
+  const rows = (list, depth) => list.map((b) => {
+    const t = b.page != null ? b.page + 1 : b.url ? '↗' : '';
+    return `<div class="bm-row${b.id === bmSel ? ' sel' : ''}${b.id === bmCur ? ' cur' : ''}" data-id="${b.id}" draggable="true" style="--d:${depth}"` +
+      ` title="${esc(b.title)}${b.page != null ? ` (page ${b.page + 1})` : b.url ? ` (${esc(b.url)})` : ''}">` +
+      `<span class="bm-tw" data-tw="1">${b.kids.length ? (b.open ? '▾' : '▸') : ''}</span>` +
+      `<span class="bm-t" style="${b.bold ? 'font-weight:700;' : ''}${b.italic ? 'font-style:italic;' : ''}">${esc(b.title)}</span><span class="bm-p">${t}</span></div>` +
+      (b.open && b.kids.length ? rows(b.kids, depth + 1) : '');
+  }).join('');
+  const has = !!S.bm.length, sel = !!(bmSel && bmFind(bmSel));
+  $('#bm-rename').disabled = $('#bm-del').disabled = !sel;
+  $('#bm-fold').disabled = !has;
+  $('#bm-panel').classList.toggle('empty', !has);
+  tree.innerHTML = has ? rows(S.bm, 0)
+    : `<div class="nl-empty">No bookmarks in this PDF.<br><br>Bookmarks are a clickable table of contents that Adobe, Edge and phones show too.<br><br>` +
+      `To add one, go to the spot and click <b>+ Add</b> (Ctrl+B). Select a heading on the page first to use its words as the name.</div>`;
+  tree.scrollTop = top;
+}
+function bmSelect(id) { bmSel = id; renderBookmarks(); }
+function addBookmark() {
+  if (!S.pdf || FORM.on || ORG.on) return;
+  const pi = currentPage(), pg = S.pages[pi];
+  const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
+  const vy = Math.max(0, (v.top - r.top) / sc);
+  const y = vy < 2 ? null : apply6(invert(pg.transform), 0, vy)[1];
+  const sel = window.getSelection(), words = (sel && !sel.isCollapsed && viewer.contains(sel.anchorNode) ? sel.toString() : '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const b = { id: ++bmUid, title: words || `Page ${pi + 1}`, page: pi, x: null, y, open: true, bold: false, italic: false, url: null, kids: [] };
+  bmSnap();
+  const s = bmSel && bmFind(bmSel);
+  if (s) s.list.splice(s.i + 1, 0, b);           // after the chosen one, beside it
+  else {                                          // in page order
+    const at = S.bm.findIndex((o) => o.page != null && (o.page > pi || (o.page === pi && y != null && o.y != null && o.y < y)));
+    S.bm.splice(at < 0 ? S.bm.length : at, 0, b);
+  }
+  if (words) sel.removeAllRanges();
+  bmSel = b.id; bmCur = b.id;
+  if (sideTab() !== 'bm') setSideTab('bm');
+  if (!thumbsShown()) setThumbsShown(true);
+  bmChanged();
+  if (!words) bmRename(b.id);
+  else status(`Added the bookmark "${words}". Double-click it to rename, drag to move it.`, 5000);
+}
+function bmRename(id) {
+  const row = document.querySelector(`#bm-tree .bm-row[data-id="${id}"]`), f = bmFind(id);
+  if (!row || !f) return;
+  row.draggable = false;
+  const t = row.querySelector('.bm-t'), inp = document.createElement('input');
+  inp.className = 'bm-in'; inp.value = f.b.title; inp.spellcheck = true;
+  t.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = (keep) => {
+    if (done) return; done = true;
+    const v = inp.value.replace(/\s+/g, ' ').trim();
+    if (keep && v && v !== f.b.title) { bmSnap(); f.b.title = v; bmChanged(); } else renderBookmarks();
+    $('#bm-tree').focus({ preventScroll: true });
+  };
+  inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } if (e.key === 'Escape') { e.preventDefault(); finish(false); } };
+  inp.onblur = () => finish(true);
+  inp.onclick = (e) => e.stopPropagation();
+}
+function bmDelete(id) {
+  const f = bmFind(id);
+  if (!f) return;
+  const n = (() => { let c = 0; for (const _ of bmWalk(f.b.kids)) c++; return c; })();
+  if (n && !confirm(`Delete "${f.b.title}" and the ${n} bookmark${n === 1 ? '' : 's'} inside it?`)) return;
+  bmSnap();
+  f.list.splice(f.i, 1);
+  const next = f.list[f.i] || f.list[f.i - 1] || f.parent;
+  bmSel = next ? next.id : null;
+  bmChanged();
+}
+function bmMove(id, targetId, where) {          // where: 'before', 'after' or 'inside'
+  const f = bmFind(id), t = bmFind(targetId);
+  if (!f || !t || id === targetId) return;
+  for (const [b] of bmWalk(f.b.kids)) if (b.id === targetId) return;      // not into itself
+  bmSnap();
+  f.list.splice(f.i, 1);
+  const t2 = bmFind(targetId);
+  if (where === 'inside') { t2.b.kids.push(f.b); t2.b.open = true; }
+  else t2.list.splice(t2.i + (where === 'after' ? 1 : 0), 0, f.b);
+  bmSel = id; bmChanged();
+}
+function bmVisible() { const out = []; const go = (l) => l.forEach((b) => { out.push(b); if (b.open) go(b.kids); }); go(S.bm); return out; }
+$('#bm-add').onclick = addBookmark;
+$('#bm-rename').onclick = () => bmSel && bmRename(bmSel);
+$('#bm-del').onclick = () => bmSel && bmDelete(bmSel);
+$('#bm-fold').onclick = () => {                  // open all, or close all if all are open
+  const withKids = [...bmWalk()].map(([b]) => b).filter((b) => b.kids.length);
+  const open = !withKids.every((b) => b.open);
+  withKids.forEach((b) => (b.open = open));
+  renderBookmarks();
+};
+$('#bm-tree').addEventListener('click', (e) => {
+  const row = e.target.closest('.bm-row');
+  if (!row || e.target.closest('.bm-in')) return;
+  const f = bmFind(+row.dataset.id);
+  if (!f) return;
+  if (e.target.closest('[data-tw]') && f.b.kids.length) { f.b.open = !f.b.open; bmSel = f.b.id; renderBookmarks(); return; }
+  bmSel = f.b.id; renderBookmarks(); bmGo(f.b);
+});
+$('#bm-tree').addEventListener('dblclick', (e) => { const row = e.target.closest('.bm-row'); if (row && !e.target.closest('[data-tw]')) bmRename(+row.dataset.id); });
+$('#bm-tree').addEventListener('keydown', (e) => {
+  if (e.target.closest('.bm-in')) return;
+  const vis = bmVisible(), i = vis.findIndex((b) => b.id === bmSel), f = bmSel && bmFind(bmSel);
+  const go = (b) => { if (b) { bmSel = b.id; renderBookmarks(); document.querySelector(`#bm-tree .bm-row[data-id="${b.id}"]`)?.scrollIntoView({ block: 'nearest' }); } };
+  let used = true;
+  if (e.altKey && f && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const j = f.i + (e.key === 'ArrowUp' ? -1 : 1);
+    if (j >= 0 && j < f.list.length) { bmSnap(); f.list.splice(f.i, 1); f.list.splice(j, 0, f.b); bmChanged(); }
+  } else if (e.altKey && f && e.key === 'ArrowRight') {            // into the one above it
+    const prev = f.list[f.i - 1];
+    if (prev) { bmSnap(); f.list.splice(f.i, 1); prev.kids.push(f.b); prev.open = true; bmChanged(); }
+  } else if (e.altKey && f && e.key === 'ArrowLeft') {             // out to the level above, just after its parent
+    if (f.parent) { const p = bmFind(f.parent.id); bmSnap(); f.list.splice(f.i, 1); p.list.splice(p.i + 1, 0, f.b); bmChanged(); }
+  } else if (e.key === 'ArrowDown') go(vis[Math.min(vis.length - 1, i + 1)] || vis[0]);
+  else if (e.key === 'ArrowUp') go(vis[Math.max(0, i - 1)] || vis[0]);
+  else if (e.key === 'ArrowRight' && f?.b.kids.length) { if (!f.b.open) { f.b.open = true; renderBookmarks(); } else go(f.b.kids[0]); }
+  else if (e.key === 'ArrowLeft' && f) { if (f.b.open && f.b.kids.length) { f.b.open = false; renderBookmarks(); } else go(f.parent); }
+  else if (e.key === 'Enter' && f) bmGo(f.b);
+  else if (e.key === 'F2' && f) bmRename(f.b.id);
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && f) bmDelete(f.b.id);
+  else used = false;
+  if (used) { e.preventDefault(); e.stopPropagation(); }
+});
+// drag a bookmark: onto the top or bottom of another to go before or after it, onto its middle to go inside it
+$('#bm-tree').addEventListener('dragstart', (e) => {
+  const row = e.target.closest?.('.bm-row');
+  if (!row) return;
+  bmDrag = +row.dataset.id;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', row.textContent);
+});
+const bmZone = (row, e) => { const r = row.getBoundingClientRect(), f = (e.clientY - r.top) / r.height; return f < 0.28 ? 'before' : f > 0.72 ? 'after' : 'inside'; };
+const bmClearDrop = () => document.querySelectorAll('#bm-tree .drop-before, #bm-tree .drop-after, #bm-tree .drop-inside').forEach((r) => r.classList.remove('drop-before', 'drop-after', 'drop-inside'));
+$('#bm-tree').addEventListener('dragover', (e) => {
+  const row = e.target.closest('.bm-row');
+  if (bmDrag == null || !row) return;
+  e.preventDefault();
+  bmClearDrop();
+  if (+row.dataset.id !== bmDrag) row.classList.add('drop-' + bmZone(row, e));
+});
+$('#bm-tree').addEventListener('dragleave', (e) => { if (!e.relatedTarget || !$('#bm-tree').contains(e.relatedTarget)) bmClearDrop(); });
+$('#bm-tree').addEventListener('drop', (e) => {
+  const row = e.target.closest('.bm-row');
+  bmClearDrop();
+  if (bmDrag == null || !row) return;
+  e.preventDefault();
+  bmMove(bmDrag, +row.dataset.id, bmZone(row, e));
+  bmDrag = null;
+});
+$('#bm-tree').addEventListener('dragend', () => { bmDrag = null; bmClearDrop(); });
+
+if (['notes', 'bm'].includes(loadJson(SIDE_KEY, 'pages'))) setSideTab(loadJson(SIDE_KEY, 'pages'));
 
 /* ============================== toolbar wiring ============================== */
 // Full labels when the toolbar fits on one row on this computer (its fonts, zoom and window), otherwise icons only.
@@ -6452,7 +6758,8 @@ function closeDocument() {                    // the last tab was closed: back t
   if (NOTE) closeNote(true);
   closeFind();
   if (FORM.on) { FORM.on = false; document.body.classList.remove('form-mode'); }
-  Object.assign(S, { lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
+  bmSel = bmCur = null;
+  Object.assign(S, { bm: [], bmTouched: false, lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
   document.body.classList.remove('thumbs-on');
@@ -6516,4 +6823,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };

@@ -96,9 +96,39 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 /* ---------- page previews ---------- */
 #side { display: none; width: 164px; flex: none; flex-direction: column; background: #262a31; border-left: 1px solid #1b1e23; min-height: 0; }
 body.thumbs-on #side { display: flex; }
-body.side-notes #side { width: 290px; }
+body.side-notes #side, body.side-bm #side { width: 290px; }
+body.side-bm #thumbs { display: none; }
+#side-tabs .ico { display: none; }
+body:not(.side-notes):not(.side-bm) #side-tabs button:not(.on) .lbl { display: none; }
+body:not(.side-notes):not(.side-bm) #side-tabs button:not(.on) .ico { display: inline; }
+#side-tabs button #notes-count, #side-tabs button #bm-count { color: #8e97a4; font-weight: 400; }
+#bm-panel { display: none; flex: 1; min-height: 0; flex-direction: column; }
+body.side-bm #bm-panel { display: flex; }
+#bm-bar { display: flex; gap: 4px; padding: 8px 8px 6px; flex: none; }
+#bm-bar button { background: #2f343c; border: 1px solid #3a404a; color: #e6e9ee; border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 12.5px; cursor: pointer; }
+#bm-bar button:hover:not(:disabled) { border-color: #5b6573; background: #343a43; }
+#bm-bar button:disabled { opacity: .4; cursor: default; }
+#bm-bar #bm-add { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+#bm-bar .grow { flex: 1; }
+#bm-tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 4px 40px; color-scheme: dark; scrollbar-width: thin; scrollbar-color: #555c67 transparent; outline: none; }
+.bm-row { display: flex; align-items: flex-start; gap: 2px; padding: 4px 6px 4px calc(2px + var(--d) * 16px); border-radius: 5px; color: #dfe3e9; font-size: 13px; line-height: 1.35; cursor: pointer; border: 1px solid transparent; }
+.bm-row:hover { background: #31363e; }
+.bm-row.cur { background: #2c3a50; }
+.bm-row.sel { background: #2f5ca8; color: #fff; }
+#bm-tree:focus-visible .bm-row.sel { outline: 2px solid #8cb4ff; outline-offset: -2px; }
+.bm-tw { width: 16px; flex: none; text-align: center; color: #98a1ad; font-size: 11px; line-height: 18px; }
+.bm-row.sel .bm-tw { color: #dfe8ff; }
+.bm-t { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.bm-p { flex: none; color: #8e97a4; font-size: 11.5px; padding-left: 6px; line-height: 18px; }
+.bm-row.sel .bm-p { color: #dfe8ff; }
+.bm-in { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; background: #fff; color: #111; }
+.bm-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.bm-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.bm-row.drop-inside { border-color: var(--accent); background: #2c3a50; }
+#bm-panel.empty #bm-hint { display: none; }
+#bm-hint { flex: none; color: #7d8794; font-size: 11px; padding: 6px 10px 8px; border-top: 1px solid #1b1e23; }
 #side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; border-bottom: 1px solid #1b1e23; flex: none; }
-#side-tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: #aeb6c2; padding: 6px 4px 7px; font: inherit; font-size: 12.5px; cursor: pointer; }
+#side-tabs button { flex: 1; white-space: nowrap; background: none; border: 0; border-bottom: 2px solid transparent; color: #aeb6c2; padding: 6px 4px 7px; font: inherit; font-size: 12.5px; cursor: pointer; }
 #side-tabs button:hover { color: #fff; }
 #side-tabs button.on { color: #fff; border-bottom-color: var(--accent); font-weight: 600; }
 #notes-count:not(:empty) { display: inline-block; min-width: 17px; padding: 0 5px; border-radius: 9px; background: #3b4250; color: #fff; font-size: 11px; line-height: 16px; margin-left: 3px; }
@@ -226,11 +256,11 @@ body.form-mode #b-form { background: var(--accent); color: #fff; }
 #find button { width: 28px; height: 28px; border: 0; border-radius: 5px; background: none; color: var(--bar-fg); font-size: 13px; cursor: pointer; }
 #find button:hover { background: #ffffff1c; }
 body.thumbs-on #find { right: 186px; }
-body.thumbs-on.side-notes #find { right: 312px; }
+body.thumbs-on.side-notes #find, body.thumbs-on.side-bm #find { right: 312px; }
 .page svg.find { pointer-events: none; mix-blend-mode: multiply; }
 .page svg.find polygon { fill: rgb(255 214 0 / 0.55); }
 .page svg.find polygon.cur { fill: rgb(255 140 0 / 0.75); stroke: #e65c00; stroke-width: 1; }
-body.thumbs-on.side-notes #pagenav { right: 312px; }
+body.thumbs-on.side-notes #pagenav, body.thumbs-on.side-bm #pagenav { right: 312px; }
 #pagenav button { background: transparent; color: var(--bar-fg); border: 0; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
 #pagenav button:hover { background: #3a404a; }
 #nav-rl, #nav-rr { font-size: 17px !important; }
@@ -708,9 +738,16 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </div>
 <aside id="form-panel"></aside>
 <aside id="side">
-  <div id="side-tabs"><button data-side="pages" class="on" title="Page previews">Pages</button><button data-side="notes" title="Comments (sticky notes) in this PDF, page by page">Comments <span id="notes-count"></span></button></div>
+  <div id="side-tabs"><button data-side="pages" class="on" title="Page previews">Pages</button><button data-side="notes" title="Comments (sticky notes) in this PDF, page by page"><span class="ico">💬</span><span class="lbl">Comments</span> <span id="notes-count"></span></button><button data-side="bm" title="Bookmarks: the PDF's clickable table of contents"><span class="ico">🔖</span><span class="lbl">Bookmarks</span> <span id="bm-count"></span></button></div>
   <div id="thumbs"></div>
   <div id="notes-list"></div>
+  <div id="bm-panel">
+    <div id="bm-bar"><button id="bm-add" title="Add a bookmark for the spot you're looking at (Ctrl+B). Select a heading on the page first to use its words as the name">+ Add</button>
+      <button id="bm-rename" title="Rename the chosen bookmark (F2, or double-click it)">Rename</button><button id="bm-del" title="Delete the chosen bookmark (Del)">Delete</button>
+      <span class="grow"></span><button id="bm-fold" title="Open or close all">⇕</button></div>
+    <div id="bm-tree" tabindex="0" aria-label="Bookmarks"></div>
+    <div id="bm-hint">Drag to move · drop onto the middle of one to put it inside · Alt+arrows also move</div>
+  </div>
 </aside>
 <div id="note-pop" role="dialog" aria-label="Comment">
   <div class="np-head"><span class="np-ico"></span><b id="np-who"></b><span id="np-when"></span><span class="grow"></span><button id="np-close" title="Close (Esc)">✕</button></div>
@@ -932,6 +969,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
     <tr><td>Forms</td><td>PDFs with fill-in fields (shown with a light blue tint): click a field and type, tick boxes with a click, Tab goes to the next field. Saving fills in the real form, so Adobe and others see your answers</td></tr>
     <tr><td>Form</td><td>Form (top left) prepares a fill-in form: pick Text, Multi-line, Tick box, Radio button, Drop-down, Date or Signature in the bar, then click on the page or drag a box. Names come from the words next to each field (rename them at the right). Fields with the same name share one answer; radio buttons placed one after another form a group. Ctrl+D duplicates (for table rows). New fields copy the font, size, colour, border and fill of the nearest field already there, so boxes added to an existing form match it; change them in the panel (Font: Helvetica, Times, Courier, or a font the form already includes). Done writes real form fields that Adobe, Edge and phones can fill in; Ctrl+Z undoes it. Fields from other programs can be moved, renamed or deleted too</td></tr>
+    <tr><td>Bookmarks</td><td>The Bookmarks tab (next to Pages) shows a PDF's clickable table of contents; click one to go there. <b>Ctrl+B</b> or + Add adds one for the spot you're looking at (select a heading first to use its words). Double-click or F2 renames, Del deletes, drag to reorder (drop onto the middle of another to put it inside). Saved as real PDF bookmarks that Adobe, Edge and phones show</td></tr>
     <tr><td>Passwords</td><td>A PDF that needs a password asks for it when it opens, and stays protected with the same password when you save. Click the lock at the bottom right to add, change or remove a password. Limits the author set (no printing, no changes…) are kept; to go past them, type the permissions password when asked</td></tr>
     <tr><td>Signed PDFs</td><td>A PDF with a digital signature (certificate) shows 🔏 at the bottom right. Save asks first, because saving over it makes the signature show as invalid: Save as a copy keeps the signed original untouched</td></tr>
     <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If Edge closes, crashes or the computer restarts before you save, QuickPDF offers them back the next time it opens</td></tr>
