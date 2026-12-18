@@ -5005,8 +5005,35 @@ const FIELD_TYPES_UI = [
 const FIELD_DEFAULT = { text: [160, 18], multiline: [240, 56], check: [12, 12], radio: [12, 12], dropdown: [130, 18], date: [96, 18], signature: [180, 42] };
 const FIELD_WORD = { text: 'Text', multiline: 'Text', check: 'Tick box', radio: 'Choice', dropdown: 'List', date: 'Date', signature: 'Signature' };
 const DATE_FORMATS = ['dd/mm/yyyy', 'mm/dd/yyyy', 'yyyy-mm-dd', 'd mmm yyyy'];
-const FIELD_PROPS = ['ftype', 'name', 'opt', 'options', 'value', 'fontSize', 'align', 'maxLen', 'dateFmt', 'required', 'readOnly', 'border'];
-const FORM = { on: false, type: 'text', bytes: null, orig: [], undoLen: 0, redoBefore: null, itemsBefore: null, before: null, panelKey: null };
+const FIELD_PROPS = ['ftype', 'name', 'opt', 'options', 'value', 'fontSize', 'align', 'maxLen', 'dateFmt', 'required', 'readOnly', 'border',
+                     'font', 'color', 'bc', 'bw', 'bg'];
+// the fonts every PDF reader has built in: [name shown, pdf-lib name, CSS for the preview, weight]
+const STD_FONTS = {
+  Helv: ['Helvetica', 'Helvetica', 'Helvetica, Arial, sans-serif', 400], HeBo: ['Helvetica Bold', 'HelveticaBold', 'Helvetica, Arial, sans-serif', 700],
+  TiRo: ['Times', 'TimesRoman', '"Times New Roman", Times, serif', 400], TiBo: ['Times Bold', 'TimesRomanBold', '"Times New Roman", Times, serif', 700],
+  Cour: ['Courier', 'Courier', '"Courier New", Courier, monospace', 400], CoBo: ['Courier Bold', 'CourierBold', '"Courier New", Courier, monospace', 700],
+};
+// how a new field looks when there is nothing to match: Helvetica in black, a thin grey border, no fill
+const FIELD_STYLE = { font: 'Helv', color: '#000000', bc: '#737373', bw: 1, bg: '' };
+const unitHex = (a) => '#' + a.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+function pdfColorHex(c) {                                  // PDF colour numbers (grey, RGB or CMYK) as #rrggbb; '' for none
+  if (!c?.length) return '';
+  if (c.length === 1) return unitHex([c[0], c[0], c[0]]);
+  if (c.length === 3) return unitHex(c);
+  if (c.length === 4) return unitHex([0, 1, 2].map((i) => (1 - c[i]) * (1 - c[3])));
+  return '';
+}
+function stdFontFor(base) {                                // the built-in font nearest a font's name (Arial → Helvetica, Garamond → Times…)
+  const b = base.replace(/^[A-Z]{6}\+/, ''), bold = /bold|black|heavy|semibold|demi|,bd\b|-bd\b/i.test(b);
+  const fam = /courier|mono|consol/i.test(b) ? 'Co' : /times|roman|serif|georgia|garamond|cambria|antiqua|palatino|minion/i.test(b) && !/sans/i.test(b) ? 'Ti' : 'He';
+  return { He: bold ? 'HeBo' : 'Helv', Ti: bold ? 'TiBo' : 'TiRo', Co: bold ? 'CoBo' : 'Cour' }[fam];
+}
+function fieldFontCss(font) {                              // [family, weight] for drawing a field's font on screen
+  const dr = font?.startsWith('dr:') ? FORM.drFonts.find((d) => d.key === font.slice(3)) : null;
+  const std = STD_FONTS[dr ? dr.std : font] || STD_FONTS.Helv;
+  return [dr ? `"${dr.label}", ${std[2]}` : std[2], std[3]];
+}
+const FORM = { on: false, type: 'text', bytes: null, orig: [], drFonts: [], undoLen: 0, redoBefore: null, itemsBefore: null, before: null, panelKey: null };
 const isField = (it) => it.kind === 'field';
 const defaultDateFmt = () => (/^en-US/i.test(navigator.language || '') ? 'mm/dd/yyyy' : 'dd/mm/yyyy');
 function fieldSig(its) {
@@ -5015,19 +5042,21 @@ function fieldSig(its) {
 function fieldSvg(it, z) {
   const sel = S.selected.has(it.id), c = '#2f6fdf', sw = `stroke-width="${sel ? 1.6 : 1}" vector-effect="non-scaling-stroke"`;
   const fs = Math.max(4, Math.min(it.h * 0.62, it.fontSize || 11));
-  let out = `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="rgb(66 133 244 / 0.16)" stroke="${c}" ${sw}${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>`;
+  const [ff, fw] = fieldFontCss(it.font), ink = it.color || '#222';
+  let out = it.bg ? `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${esc(it.bg)}"${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>` : '';
+  out += `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="rgb(66 133 244 / 0.16)" stroke="${c}" ${sw}${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>`;
   const cx = it.x + it.w / 2, cy = it.y + it.h / 2, m = Math.min(it.w, it.h);
   if (it.ftype === 'check' && it.value) out += `<path d="M${it.x + m * 0.2} ${cy} L${it.x + m * 0.42} ${it.y + m * 0.75} L${it.x + m * 0.82} ${it.y + m * 0.25}" fill="none" stroke="#111" stroke-width="${m * 0.12}"/>`;
   if (it.ftype === 'radio' && it.value) out += `<circle cx="${cx}" cy="${cy}" r="${m * 0.22}" fill="#111"/>`;
-  const txt = (s, x, anchor = 'start', fill = '#555') => `<text x="${x}" y="${cy}" dy="0.35em" font-size="${fs}" font-family="${FONT_CSS}" fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
+  const txt = (s, x, anchor = 'start', fill = '#555', own = true) => `<text x="${x}" y="${cy}" dy="0.35em" font-size="${fs}" font-family="${esc(own ? ff : FONT_CSS)}" font-weight="${own ? fw : 400}" fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
   const ax = it.align === 1 ? cx : it.align === 2 ? it.x + it.w - 2 : it.x + 2, an = it.align === 1 ? 'middle' : it.align === 2 ? 'end' : 'start';
   if (it.ftype === 'dropdown') {
     const t = Math.min(it.h * 0.3, 5);
     out += `<path d="M${it.x + it.w - 4 - 2 * t} ${cy - t / 2} l${t} ${t} l${t} ${-t}" fill="none" stroke="${c}" ${sw}/>`;
-    if (it.value) out += txt(it.value, it.x + 2);
-  } else if (it.ftype === 'date') out += txt(it.value || it.dateFmt || 'dd/mm/yyyy', ax, an, it.value ? '#222' : '#8a96a8');
-  else if (it.ftype === 'signature') out += txt('Sign here', it.x + 4, 'start', '#8a96a8');
-  else if ((it.ftype === 'text' || it.ftype === 'multiline') && it.value) out += txt(it.value, ax, an, '#222');
+    if (it.value) out += txt(it.value, it.x + 2, 'start', ink);
+  } else if (it.ftype === 'date') out += txt(it.value || it.dateFmt || 'dd/mm/yyyy', ax, an, it.value ? ink : '#8a96a8');
+  else if (it.ftype === 'signature') out += txt('Sign here', it.x + 4, 'start', '#8a96a8', false);
+  else if ((it.ftype === 'text' || it.ftype === 'multiline') && it.value) out += txt(it.value, ax, an, ink);
   // the name, in a small tag above the box
   const tag = (it.name || '?') + (it.ftype === 'radio' && it.opt ? ` = ${it.opt}` : '') + (it.required ? ' *' : '');
   const ts = Math.min(9.5 / z, 14);                     // about the same size on screen at any zoom
@@ -5086,8 +5115,27 @@ async function nameNewField(it) {
 }
 function newFieldItem(type, pg, x, y, w = 0, h = 0) {
   return { id: S.nextId++, page: pg.index, kind: 'field', ftype: type, x, y, w, h, name: '', value: type === 'check' || type === 'radio' ? false : '',
-           fontSize: 0, align: 0, maxLen: 0, required: false, readOnly: false, border: type !== 'signature',
+           fontSize: 0, align: 0, maxLen: 0, required: false, readOnly: false, border: type !== 'signature', ...FIELD_STYLE,
            ...(type === 'dropdown' ? { options: ['Choice 1', 'Choice 2', 'Choice 3'] } : {}), ...(type === 'date' ? { dateFmt: defaultDateFmt() } : {}) };
+}
+// a new field looks like the fields already there: font, size and colour from the nearest text field,
+// border and fill from the nearest field of its sort; clicked (not drawn) it also takes their height
+function matchStyle(it, clicked) {
+  const sort = (t) => (t === 'check' || t === 'radio' ? 'box' : t === 'signature' ? 'sig' : 'text');
+  const others = S.items.filter((o) => isField(o) && o !== it);
+  const dist = (o) => (o.page === it.page ? 0 : 1e6 * Math.abs(o.page - it.page)) + Math.hypot(o.x + o.w / 2 - it.x - it.w / 2, o.y + o.h / 2 - it.y - it.h / 2);
+  const near = (ok) => others.filter(ok).sort((a, b) => dist(a) - dist(b))[0];
+  const mine = sort(it.ftype);
+  const t = mine === 'text' && near((o) => sort(o.ftype) === 'text');
+  if (t) Object.assign(it, { font: t.font || FIELD_STYLE.font, fontSize: t.fontSize || 0, color: t.color || FIELD_STYLE.color });
+  const b = near((o) => sort(o.ftype) === mine) || (mine !== 'sig' && near((o) => sort(o.ftype) !== 'sig'));
+  if (b) Object.assign(it, { border: !!b.border, bc: b.bc || FIELD_STYLE.bc, bw: b.bw || 1, bg: b.bg || '' });
+  const same = clicked && it.ftype !== 'multiline' && it.ftype !== 'signature' && near((o) => o.ftype === it.ftype);
+  if (same) {
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    if (mine === 'box') { it.w = same.w; it.x = cx - it.w / 2; }
+    it.h = same.h; it.y = cy - it.h / 2;
+  }
 }
 async function finishNewField(it) {
   const [dw, dh] = FIELD_DEFAULT[it.ftype];
@@ -5097,6 +5145,7 @@ async function finishNewField(it) {
     it.x = it.ftype === 'check' || it.ftype === 'radio' ? cx - dw / 2 : cx; it.y = cy - dh / 2;
   }
   if (it.ftype === 'check' || it.ftype === 'radio') { const s = Math.min(it.w, it.h); it.w = it.h = s; }
+  matchStyle(it, it.w === dw && it.h === dh);
   await nameNewField(it);
   S.selected = new Set([it.id]);
   changed(); renderFormPanel(true);
@@ -5111,6 +5160,36 @@ async function importFormFields(bytes) {
   let fields = [];
   try { fields = doc.getForm().getFields(); } catch (e) { console.warn('form', e); }
   const items = [], orig = [], N = (n) => P.PDFName.of(n);
+  // the fonts the form keeps for its fields; a fully included one can be used for new fields too
+  const dr = new Map();
+  let formDA = '';
+  try {
+    const af = doc.getForm().acroForm.dict, drd = af.lookup(N('DR')), fd = drd instanceof P.PDFDict ? drd.lookup(N('Font')) : null;
+    const da = af.lookup(N('DA')); formDA = da?.decodeText?.() || '';
+    if (fd instanceof P.PDFDict) for (const [k] of fd.entries()) {
+      const font = fd.lookup(k);
+      if (!(font instanceof P.PDFDict)) continue;
+      const base = font.lookup(N('BaseFont'))?.decodeText?.() || k.decodeText();
+      if (/zapf|dingbat|symbol/i.test(base)) continue;
+      const kid = font.lookup(N('DescendantFonts')), desc = (kid instanceof P.PDFArray ? kid.lookup(0) : font).lookup?.(N('FontDescriptor'));
+      const whole = desc instanceof P.PDFDict && ['FontFile', 'FontFile2', 'FontFile3'].some((n) => desc.has(N(n))) && !/^[A-Z]{6}\+/.test(base);
+      dr.set(k.decodeText(), { key: k.decodeText(), base, std: stdFontFor(base), whole: whole && !STD_FONTS[stdFontFor(base)][0].startsWith(base) });
+    }
+  } catch (e) { console.warn('form fonts', e); }
+  const drFonts = [], seen = new Set();
+  for (const d of dr.values()) {
+    const label = d.base.replace(/^[A-Z]{6}\+/, '').replace(/[-_]\d+$/, '').replace(/,?(PS)?MT$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-,_]+/g, ' ').trim();
+    if (d.whole && !seen.has(label)) { seen.add(label); drFonts.push({ key: d.key, label, std: d.std }); }
+  }
+  const styleOf = (da) => {                               // font, size and text colour from a field's /DA
+    const m = [...da.matchAll(/\/([^\s/()<>[\]]+)\s+([\d.]+)\s+Tf/g)].pop(), key = m?.[1];
+    const c = [...da.matchAll(/((?:-?[\d.]+\s+){1,4})(rg|g|k)\b/g)].pop();
+    let color = '#000000';
+    if (c) { const n = c[1].trim().split(/\s+/).map(Number); color = pdfColorHex(n.slice(-{ g: 1, rg: 3, k: 4 }[c[2]])) || color; }
+    const d = key && dr.get(key);
+    const font = d ? (d.whole && drFonts.some((x) => x.key === key) ? 'dr:' + key : d.std) : key && STD_FONTS[key] ? key : key ? stdFontFor(key) : 'Helv';
+    return { font, fontSize: m ? +m[2] : 0, color };
+  };
   for (const f of fields) {
     try {
       const name = f.getName();
@@ -5128,7 +5207,7 @@ async function importFormFields(bytes) {
       else if (f instanceof P.PDFDropdown || f instanceof P.PDFOptionList) type = 'dropdown';
       else if (f instanceof P.PDFSignature) { if (f.acroField.dict.get(N('V'))) continue; type = 'signature'; }   // signed ones stay as they are
       if (!type) continue;                                // push buttons and the like stay as they are
-      const da = f.acroField.getDefaultAppearance?.() || '', fsz = +((da.match(/([\d.]+)\s+Tf/) || [])[1] || 0);
+      const fieldDA = f.acroField.getDefaultAppearance?.() || formDA;
       const opts = type === 'radio' ? f.getOptions() : type === 'dropdown' ? f.getOptions() : null;
       const its = [];
       f.acroField.getWidgets().forEach((w, wi) => {
@@ -5137,10 +5216,11 @@ async function importFormFields(bytes) {
         const r = w.getRectangle();
         const pts = [[r.x, r.y], [r.x + r.width, r.y + r.height]].map(([px, py]) => apply6(pg.transform, px, py));
         const mk = w.getAppearanceCharacteristics(), bw = w.getBorderStyle?.()?.getWidth?.();
+        const bc = pdfColorHex(mk?.getBorderColor()), st = styleOf(w.getDefaultAppearance?.() || fieldDA);
         const it = { id: S.nextId++, page: pi, kind: 'field', ftype: type, name, src: name,
                      x: Math.min(pts[0][0], pts[1][0]), y: Math.min(pts[0][1], pts[1][1]), w: Math.abs(pts[1][0] - pts[0][0]), h: Math.abs(pts[1][1] - pts[0][1]),
-                     fontSize: fsz, align: 0, maxLen: 0, required: f.isRequired(), readOnly: f.isReadOnly(),
-                     border: !!mk?.getBorderColor()?.length && (bw ?? 1) > 0, value: '' };
+                     ...st, align: 0, maxLen: 0, required: f.isRequired(), readOnly: f.isReadOnly(),
+                     border: !!bc && (bw ?? 1) > 0, bc: bc || FIELD_STYLE.bc, bw: Math.max(1, Math.min(3, bw || 1)), bg: pdfColorHex(mk?.getBackgroundColor()), value: '' };
         if (type === 'text' || type === 'multiline' || type === 'date') {
           Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0 });
           if (type === 'date') it.dateFmt = f.__date;
@@ -5154,7 +5234,7 @@ async function importFormFields(bytes) {
       orig.push({ name, sig: fieldSig(its) });
     } catch (e) { console.warn('field left as it is', e); }
   }
-  return { items, orig };
+  return { items, orig, drFonts };
 }
 function formRepaint() {
   for (const pg of S.pages) { pg.gen = (pg.gen || 0) + 1; pg.baseScale = 0; if (pg.detail) pg.detailScale = 0; }
@@ -5164,12 +5244,13 @@ async function enterFormMode(restore = null) {
   if (!S.pdf || FORM.on || ORG.on) return;
   if (S.editor) commitEditor();
   if (NOTE) closeNote();
+  $('#toast').classList.remove('on');           // "this is a form you can fill" no longer applies
   busy(true, 'Opening the form…');
   try {
     if (!restore && Object.keys(S.formVals).length) await loadBaseBytes(await currentBytes(), S.items);   // typed answers stay
-    let imp = { items: [], orig: restore?.orig || [] };
-    if (!restore) imp = await importFormFields(S.baseBytes);
-    Object.assign(FORM, { on: true, bytes: S.baseBytes, orig: imp.orig, undoLen: S.undo.length, redoBefore: S.redo, lastRadio: null,
+    const scan = await importFormFields(S.baseBytes);
+    const imp = restore ? { items: [], orig: restore.orig || [] } : scan;
+    Object.assign(FORM, { on: true, bytes: S.baseBytes, orig: imp.orig, drFonts: scan.drFonts, undoLen: S.undo.length, redoBefore: S.redo, lastRadio: null,
                           itemsBefore: JSON.stringify(S.items.filter((i) => !isField(i))), panelKey: null });
     S.redo = [];
     S.items.push(...imp.items);
@@ -5281,15 +5362,33 @@ async function writeFormFields(srcBytes, fields) {
   }
   const groups = new Map();
   for (const f of fields.filter(fresh)) { if (!groups.has(f.name)) groups.set(f.name, []); groups.get(f.name).push(f); }
-  const auto = [], used = new Set();
+  const used = new Set(), stdFonts = {}, N3 = (v) => +v.toFixed(3);
+  const af = form.acroForm.dict;
+  let drd = af.lookup(N('DR'));
+  if (!(drd instanceof P.PDFDict)) { drd = ctx.obj({}); af.set(N('DR'), drd); }
+  let drFont = drd.lookup(N('Font'));
+  if (!(drFont instanceof P.PDFDict)) { drFont = ctx.obj({}); drd.set(N('Font'), drFont); }
+  const stdFont = async (k) => {                          // a built-in font, listed in the form's fonts so readers find it
+    if (!stdFonts[k]) { stdFonts[k] = await doc.embedFont(P.StandardFonts[STD_FONTS[k][1]]); drFont.set(N(stdFonts[k].name), stdFonts[k].ref); }
+    return stdFonts[k];
+  };
+  // a text field's font, size and colour: the /DA readers type with, and the font pdf-lib draws its starting text in
+  const textStyle = async (f) => {
+    let key = null, font;
+    const dk = f.font?.startsWith('dr:') ? f.font.slice(3) : null, drf = dk && FORM.drFonts.find((d) => d.key === dk);
+    if (drf && drFont.has(N(dk))) { key = dk; font = await stdFont(drf.std); }       // the form's own font (Arial…): readers type in it
+    else { font = await stdFont(STD_FONTS[f.font] ? f.font : 'Helv'); key = font.name; }
+    const [r, g, b] = hexRgb(f.color || '#000000');
+    return { font, da: `${N3(r)} ${N3(g)} ${N3(b)} rg\n/${key} ${f.fontSize > 0 ? f.fontSize : 0} Tf` };   // size 0 = Auto: readers fit the text
+  };
   const place = (f) => {
     const pg = S.pages[f.page], page = pages[f.page], inv = invert(pg.transform);
     const a = apply6(inv, f.x, f.y), b = apply6(inv, f.x + f.w, f.y + f.h);
     used.add(f.page);
-    const bw = f.border ? 1 : 0;           // pdf-lib grows the box by the border width: take it off so the field keeps its size
+    const bw = f.border ? (f.bw || 1) : 0;   // pdf-lib grows the box by the border width: take it off so the field keeps its size
     return { page, opt: { x: Math.min(a[0], b[0]) + bw / 2, y: Math.min(a[1], b[1]) + bw / 2, width: Math.abs(b[0] - a[0]) - bw, height: Math.abs(b[1] - a[1]) - bw,
-                          rotate: page.getRotation(), backgroundColor: undefined,
-                          borderColor: f.border ? P.rgb(0.45, 0.45, 0.45) : undefined, borderWidth: f.border ? 1 : 0 } };
+                          rotate: page.getRotation(), backgroundColor: f.bg ? P.rgb(...hexRgb(f.bg)) : undefined,
+                          borderColor: f.border ? P.rgb(...hexRgb(f.bc || FIELD_STYLE.bc)) : undefined, borderWidth: bw } };
   };
   const common = (fld, f0) => { if (f0.required) fld.enableRequired(); if (f0.readOnly) fld.enableReadOnly(); };
   const jsAction = (code) => ctx.obj({ S: 'JavaScript', JS: P.PDFString.of(code) });
@@ -5303,8 +5402,10 @@ async function writeFormFields(srcBytes, fields) {
       const val = its.find((i) => i.value)?.value || '';
       if (val) { try { fld.setText(f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val); } catch (e) { console.warn(e); } }
       common(fld, f0);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); }
-      if (f0.fontSize > 0) fld.setFontSize(f0.fontSize); else auto.push(fld);
+      const ts = await textStyle(f0);
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); }
+      fld.updateAppearances(ts.font);
+      fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
       if (type === 'date') {
         const fmt = f0.dateFmt || defaultDateFmt();
         fld.acroField.dict.set(N('AA'), ctx.obj({ F: jsAction(`AFDate_FormatEx("${fmt}");`), K: jsAction(`AFDate_KeystrokeEx("${fmt}");`) }));
@@ -5312,13 +5413,13 @@ async function writeFormFields(srcBytes, fields) {
       }
     } else if (type === 'check') {
       const fld = form.createCheckBox(name);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, borderColor: f.border ? P.rgb(0.45, 0.45, 0.45) : undefined }); }
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); }
       if (its.some((i) => i.value)) fld.check();
       common(fld, f0);
     } else if (type === 'radio') {
       const fld = form.createRadioGroup(name);
       for (const f of its) { const { page, opt } = place(f); fld.addOptionToPage(f.opt, page, opt); }
-      fld.acroField.getWidgets().forEach((w) => w.getAppearanceCharacteristics()?.dict.delete(N('BG')));   // no white disc over the page
+      fld.acroField.getWidgets().forEach((w, i) => { if (!its[i]?.bg) w.getAppearanceCharacteristics()?.dict.delete(N('BG')); });   // no white disc over the page
       const on = its.find((i) => i.value);
       if (on) fld.select(on.opt);
       common(fld, f0);
@@ -5327,8 +5428,10 @@ async function writeFormFields(srcBytes, fields) {
       fld.addOptions(opts);
       if (f0.value && opts.includes(f0.value)) fld.select(f0.value);
       common(fld, f0);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); }
-      if (f0.fontSize > 0) fld.setFontSize(f0.fontSize); else auto.push(fld);
+      const ts = await textStyle(f0);
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); }
+      fld.updateAppearances(ts.font);
+      fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
     } else if (type === 'signature') {
       for (const f of its) {
         const { page, opt } = place(f), font = await doc.embedFont(P.StandardFonts.Helvetica);
@@ -5336,7 +5439,8 @@ async function writeFormFields(srcBytes, fields) {
         const fsz = Math.min(10, H * 0.35);
         const mtx = { 0: [1, 0, 0, 1, 0, 0], 90: [0, 1, -1, 0, opt.width, 0], 180: [-1, 0, 0, -1, opt.width, opt.height], 270: [0, -1, 1, 0, 0, opt.height] }[rot] || [1, 0, 0, 1, 0, 0];
         const ap = ctx.formXObject([
-          ...(f.border ? [P.setStrokingGrayscaleColor(0.55), P.setLineWidth(0.8), P.rectangle(0.5, 0.5, W - 1, H - 1), P.stroke()] : []),
+          ...(f.bg ? [P.setFillingRgbColor(...hexRgb(f.bg)), P.rectangle(0, 0, W, H), P.fill()] : []),
+          ...(f.border ? [P.setStrokingRgbColor(...hexRgb(f.bc || FIELD_STYLE.bc)), P.setLineWidth(f.bw || 1), P.rectangle((f.bw || 1) / 2, (f.bw || 1) / 2, W - (f.bw || 1), H - (f.bw || 1)), P.stroke()] : []),
           P.beginText(), P.setFontAndSize('F1', fsz), P.setFillingGrayscaleColor(0.55), P.moveText(4, Math.max(2, H / 2 - fsz / 3)), P.showText(font.encodeText('Sign here')), P.endText(),
         ], { BBox: [0, 0, W, H], Matrix: mtx, Resources: { Font: { F1: font.ref } } });
         const sig = ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: P.PDFHexString.fromText(f.name), F: 4, P: page.ref,
@@ -5348,10 +5452,6 @@ async function writeFormFields(srcBytes, fields) {
     }
   }
   form.updateFieldAppearances();
-  for (const fld of auto) {                                  // "Auto" text size: written as 0, so viewers fit the text themselves
-    const da = fld.acroField.getDefaultAppearance() || '';
-    fld.acroField.setDefaultAppearance(da.replace(/[\d.]+(\s+Tf)/, '0$1'));
-  }
   for (const i of used) pages[i].node.set(N('Tabs'), N('R'));     // Tab goes through the fields in reading order
   return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
 }
@@ -5393,6 +5493,14 @@ function renderFormPanel(force = false) {
     if (t === 'date') h += `<label>Date format<select data-p="dateFmt">${fieldOptions(DATE_FORMATS.map((d) => [d, d]), f.dateFmt)}</select></label>`;
     if (t === 'text' || t === 'multiline') h += `<label>Most characters<input data-p="maxLen" type="number" min="0" max="9999" value="${f.maxLen || ''}" placeholder="no limit"></label>`;
   }
+  if (sel.every((i) => ['text', 'multiline', 'date', 'dropdown'].includes(i.ftype))) {
+    const std = fieldOptions(Object.entries(STD_FONTS).map(([k, v]) => [k, v[0]]), f.font || 'Helv');
+    const own = fieldOptions(FORM.drFonts.map((d) => ['dr:' + d.key, d.label]), f.font);
+    h += `<div class="fp-row"><label>Font<select data-p="font" title="Built-in fonts work in every PDF reader. Fonts from this form are the ones it already includes">${
+      own ? `<optgroup label="Built in">${std}</optgroup><optgroup label="From this form">${own}</optgroup>` : std}</select></label>
+          <label class="fp-col">Colour<input type="color" data-p="color" value="${esc(f.color || '#000000')}"></label></div>`;
+    h += `<div class="fp-sample" title="How typed answers will look">Aa Bb Cc 0123</div>`;
+  }
   if (sameT && texty) {
     h += `<div class="fp-row"><label>Text size<select data-p="fontSize">${fieldOptions([[0, 'Auto'], ...[7, 8, 9, 10, 11, 12, 14, 16, 18].map((n) => [n, n + ' pt'])], f.fontSize || 0)}</select></label>`;
     h += t !== 'dropdown' ? `<label>Align<select data-p="align">${fieldOptions([[0, 'Left'], [1, 'Centre'], [2, 'Right']], f.align || 0)}</select></label></div>` : '</div>';
@@ -5401,9 +5509,28 @@ function renderFormPanel(force = false) {
     h += chk('required', 'Required', 'Adobe asks for it before the form can be sent');
     h += chk('readOnly', 'Locked (can\'t be changed)', 'Shows its starting value, but nobody can change it');
   }
-  h += chk('border', 'Thin border', 'A grey outline round the field. Leave it off when the page already has a line or box there');
+  const bOn = sel.every((i) => i.border), fOn = sel.every((i) => i.bg);
+  h += `<div class="fp-row fp-bf">
+    <label class="fp-chk" title="An outline round the field. Leave it off when the page already has a line or box there"><input type="checkbox" data-p="border"${bOn ? ' checked' : ''}> Border</label>
+    <span class="fp-gap"></span>
+    <input type="color" data-p="bc" value="${esc(f.bc || FIELD_STYLE.bc)}" title="Border colour"${bOn ? '' : ' disabled'}>
+    <select data-p="bw" title="Border thickness"${bOn ? '' : ' disabled'}>${fieldOptions([[1, 'Thin'], [2, 'Medium'], [3, 'Thick']], f.bw || 1)}</select></div>
+    <div class="fp-row fp-bf">
+    <label class="fp-chk" title="A coloured background behind the field"><input type="checkbox" data-p="bgOn"${fOn ? ' checked' : ''}> Fill</label>
+    <span class="fp-gap"></span>
+    <input type="color" data-p="bg" value="${esc(f.bg || '#ffffff')}" title="Fill colour"${fOn ? '' : ' disabled'}></div>`;
+  h += `<p class="fp-hint">New fields copy the look of the nearest field already there.</p>`;
   h += `<div class="fp-acts"><button data-act="dup" title="Ctrl+D">Duplicate</button><button data-act="del" class="danger" title="Del">Delete</button></div>`;
   el.innerHTML = h;
+  showSample();
+}
+function showSample() {
+  const smp = $('#form-panel .fp-sample'), f = S.items.find((i) => isField(i) && S.selected.has(i.id));
+  if (!smp || !f) return;
+  const [fam, wt] = fieldFontCss(f.font);
+  Object.assign(smp.style, { fontFamily: fam, fontWeight: wt, color: f.color || '#000', background: f.bg || '#fff',
+                             borderColor: f.border ? f.bc || FIELD_STYLE.bc : '#c4cbd6', borderStyle: f.border ? 'solid' : 'dashed',
+                             fontSize: (f.fontSize > 0 ? Math.min(f.fontSize * 1.33, 22) : 15) + 'px' });
 }
 function formPanelInput(e, commit) {
   const inp = e.target.closest('[data-p]');
@@ -5412,7 +5539,7 @@ function formPanelInput(e, commit) {
   if (!sel.length) return;
   FORM.before ??= JSON.stringify(S.items);
   let v = inp.type === 'checkbox' ? inp.checked : inp.value;
-  if (p === 'fontSize' || p === 'align' || p === 'maxLen') v = Math.max(0, parseInt(v, 10) || 0);
+  if (p === 'fontSize' || p === 'align' || p === 'maxLen' || p === 'bw') v = Math.max(0, parseInt(v, 10) || 0);
   if (p === 'options') v = inp.value.split('\n').map((s) => s.trim()).filter(Boolean);
   for (const it of sel) {
     if (p === 'ftype') {
@@ -5425,6 +5552,8 @@ function formPanelInput(e, commit) {
     } else if (p === 'value' && it.ftype === 'radio' && v) {
       for (const o of S.items) if (isField(o) && o.ftype === 'radio' && o.name === it.name) o.value = o === it;
     } else if (p === 'value' && it.ftype === 'dropdown') it.value = v;
+    else if (p === 'bgOn') it.bg = v ? $('#form-panel [data-p=bg]')?.value || '#ffffff' : '';
+    else if (p === 'bc' || p === 'bg' || p === 'color') it[p] = v;
     else it[p] = v;
     if (p === 'options' && it.value && !v.includes(it.value)) it.value = '';
   }
@@ -5433,8 +5562,9 @@ function formPanelInput(e, commit) {
   if (commit || inp.tagName === 'SELECT' || inp.type === 'checkbox') {
     if (FORM.before !== JSON.stringify(S.items)) pushBefore(FORM.before);
     FORM.before = null;
-    if (p === 'ftype' || (p === 'options')) renderFormPanel(true);
+    if (['ftype', 'options', 'border', 'bgOn'].includes(p)) renderFormPanel(true);
   }
+  showSample();
 }
 $('#form-panel').addEventListener('input', (e) => formPanelInput(e, false));
 $('#form-panel').addEventListener('change', (e) => formPanelInput(e, true));
