@@ -237,6 +237,8 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 /* the tab bar is shown whenever a PDF is open; Style sits at its right end */
 #tabbar { display: none; flex-wrap: wrap; align-items: flex-end; gap: 14px 10px; padding: 11px 8px 0; background: #1b1e23; flex: none; }
 #tabbar.on { display: flex; }
+#tabbar { color: var(--bar-fg); }
+#tabbar .label { color: #c3cad5; margin: 0 2px 0 6px; }   /* Thickness, Corners, Size: readable on the dark bar */
 #tabs { display: flex; flex: 1; min-width: 160px; align-items: flex-end; }   /* too narrow for both: Style goes under the tabs */
 #tabbar #g-style { flex: none; align-self: center; margin: -3px 0 3px; }
 #tabbar #g-style .cap { background: #1b1e23; }
