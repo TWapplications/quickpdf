@@ -52,7 +52,7 @@ button, select, input { font: inherit; }
 #b-save.dirty::after { content: ''; position: absolute; top: 3px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: #ffa726; box-shadow: 0 0 0 2px #1f2329; }
 .btn:disabled { opacity: .4; cursor: default; background: transparent; }
 #g-style { min-width: 580px; }
-#g-style select, #g-style .num, #g-style .fmt { height: 22px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }          /* room for the text controls, so the toolbar doesn't jump when they appear */
+#g-style select, #g-style .num, #g-style .fmt, #g-style #mark-minus { height: 22px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }          /* room for the text controls, so the toolbar doesn't jump when they appear */
 .sty { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
 #i-font, #i-dash { background: #2a2f37; color: var(--bar-fg); border: 1px solid #3a404a; border-radius: 6px; padding: 3px 4px; font: inherit; font-size: 12.5px; }
 #i-font { width: 150px; }
@@ -407,6 +407,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
       <button class="fmt" id="f-bold" title="Bold"><b>B</b></button><button class="fmt" id="f-italic" title="Italic"><i>I</i></button><button class="fmt" id="f-underline" title="Underline"><u>U</u></button><button class="fmt" id="f-strike" title="Strikethrough"><s>S</s></button></span>
     <span id="sty-line" class="sty"><span class="label">Thickness</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Thickness of outlines, lines, underlines and arrows (1–20)">
       <select id="i-dash" title="Line style"><option value="">━━ Solid</option><option value="dash">╍╍ Dashed</option><option value="dot">┈┈ Dotted</option></select></span>
+    <span id="sty-corner" class="sty"><span class="label">Corners</span><input class="num" id="i-radius" type="number" min="0" max="200" value="0" title="How rounded the box corners are, in points (0 = square)"></span>
+    <span id="sty-mark" class="sty"><span class="label">Size</span><button class="fmt" id="mark-minus" title="Smaller">−</button><input class="num" id="i-mark" type="number" min="6" max="144" step="0.5" value="16" title="Size of ticks, crosses and numbered markers (height in points). Applies to the selected ones and the next ones you place"><button class="fmt" id="mark-plus" title="Bigger">+</button></span>
   </div>
   <div id="corner">
   <button class="btn icon" id="b-settings" title="Settings: signatures, stamp size, quick saving folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -574,7 +576,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>D</td><td>Edit text: click a line of the PDF's own text to change it. It keeps the same size and colour, and the same font when possible. Drag an edited line to move it (the old words stay covered). Delete the edit to bring the original back</td></tr>
     <tr><td>G / F</td><td>Highlight ▾: G draws a see-through box, F highlights the words you select (drag across them, double-click a word, triple-click a line)</td></tr>
     <tr><td>Shapes ▾</td><td>All shapes are in the Shapes menu, or use these keys:</td></tr>
-    <tr><td>R / O / E</td><td>Box / rounded box / circle outline (Shift = square / circle)</td></tr>
+    <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle). Corners in Style rounds a box's corners</td></tr>
     <tr><td>L / A</td><td>Line / arrow (Shift = snap to 45°)</td></tr>
     <tr><td>B</td><td>Speech bubble: drag (or click) and type. Drag the round handle to point the tail</td></tr>
     <tr><td>P</td><td>Freehand pen</td></tr>

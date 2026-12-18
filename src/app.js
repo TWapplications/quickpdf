@@ -23,7 +23,7 @@ const HLS = [['highlight', 'Highlight – Draw', 'G'], ['highlightsel', 'Highlig
 // select-text tools -> the kind of box they make
 const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
 const SHAPES = [
-  ['rect', 'Box', 'R'], ['rrect', 'Rounded box', 'O'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
+  ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
   ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
   ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
 ];
@@ -35,7 +35,7 @@ const TOOL_TIPS = {
   edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
   highlight: 'Highlight – Draw: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
-  rect: 'Box: drag an outline (hold Shift for a square)', rrect: 'Rounded box: drag an outline with rounded corners (hold Shift for a square)', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
+  rect: 'Box: drag an outline (hold Shift for a square). Corners in Style rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
   strike: 'Strikethrough: drag along the middle of the text',
   arrow: 'Arrow: drag from tail to point (hold Shift to snap to 45°)',
@@ -67,7 +67,12 @@ function rotPt(it, x, y, sign = 1) {
   return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
 }
 // corner radius of a rounded box: a fifth of the short side, at least 6pt, never more than half of it
-const rrectRadius = (it) => { const m = Math.min(Math.abs(it.w), Math.abs(it.h)); return Math.min(m / 2, Math.max(6, m * 0.2)); };
+// corner radius of a box (0 = square). 'rrect' is the old Rounded box shape, still shown for files that have one
+const rrectRadius = (it) => { const m = Math.min(Math.abs(it.w), Math.abs(it.h)); return Math.min(m / 2, it.radius ?? (it.kind === 'rrect' ? Math.max(6, m * 0.2) : 0)); };
+// remembered Style settings: corner radius for new rounded boxes, size of new ticks / crosses / markers
+const RADIUS_KEY = 'quickpdf.boxRadius.v1', MARK_SIZE_KEY = 'quickpdf.markSize.v1', MARK_KINDS = new Set(['check', 'cross', 'marker']);
+function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
+function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
 const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen']);
 const STAMP_SIZE = { check: 16, cross: 16, marker: 18, stamp: 26 };     // height in points
 const BASE_MAX_PIXELS = 8e6;     // full-page canvas cap; above this, a sharp "detail" canvas covers the visible part
@@ -397,7 +402,7 @@ function stampFromDesign(d, withSigData = true) {
 let stampTilt = Math.random() * 2 - 1;                // -1..1, picked again after each stamp
 const designName = (d) => [d.main, d.date && 'date', d.extra && d.extra.toLowerCase(), d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
 const designH = (d) => d.h || stampHFor(stampFromDesign(d, false), stampDefaultH());   // each stamp has its own height (points)
-const stampSizeFor = (kind) => (kind === 'stamp' ? designH(curStamp()) : STAMP_SIZE[kind]);
+const stampSizeFor = (kind) => (kind === 'stamp' ? designH(curStamp()) : S.markSize?.[kind] || STAMP_SIZE[kind]);
 const sizeText = (pt) => `${(pt / 72).toFixed(2)} in · ${Math.round(pt * 25.4 / 72)} mm`;
 const stampKindAspect = (kind) => (kind === 'stamp' ? stampAspect(stampFromDesign(curStamp(), false)) : 1);
 function roundRectPath(x, y, w, h, r) {        // [svg path, list of pdf-lib ops builder]
@@ -1061,8 +1066,7 @@ function itemSvg(it, z, inline = false) {
   switch (k) {
     case 'highlight': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}" fill-opacity="0.5"/>`;
     case 'whiteout': case 'redact': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}"/>`;
-    case 'rect': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`;
-    case 'rrect': { const rr = rrectRadius(it); return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${rr}" ry="${rr}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`; }
+    case 'rect': case 'rrect': { const rr = rrectRadius(it); return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${rr}" ry="${rr}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`; }
     case 'ellipse': return `<ellipse cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}" rx="${it.w / 2}" ry="${it.h / 2}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`;
     case 'line': case 'underline': case 'strike':
       return `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round"/>`;
@@ -1438,7 +1442,8 @@ viewer.addEventListener('pointerdown', (e) => {
     if (hit && hit.kind === 'bubble') { e.preventDefault(); openEditor(pg, hit); return; }
   }
   if (DRAW_TOOLS.has(S.tool)) {
-    const base = { id: S.nextId++, page: pg.index, kind: S.tool, color: S.colors[S.tool], width: S.width, ...(S.dash && LINE_STYLE_KINDS.has(S.tool) ? { dash: S.dash } : {}) };
+    const base = { id: S.nextId++, page: pg.index, kind: S.tool, color: S.colors[S.tool], width: S.width, ...(S.dash && LINE_STYLE_KINDS.has(S.tool) ? { dash: S.dash } : {}),
+                   ...(S.tool === 'rect' && S.radius > 0 ? { radius: S.radius } : {}) };
     const it = S.tool === 'pen' ? { ...base, points: [[x, y]] }
       : S.tool === 'bubble' ? { ...base, x, y, w: 0, h: 0, text: '', size: S.fontSize, width: Math.max(1, Math.min(S.width, 4)) }
       : BOX_KINDS.has(S.tool) ? { ...base, x, y, w: 0, h: 0 } : { ...base, x1: x, y1: y, x2: x, y2: y };
@@ -2078,6 +2083,13 @@ function updateStyleBar() {
   const lineOn = (DRAW_TOOLS.has(t) && LINE_STYLE_KINDS.has(t)) || targets.some((i) => LINE_STYLE_KINDS.has(i.kind));
   $('#sty-text').style.display = textOn ? '' : 'none';
   $('#sty-line').style.display = lineOn ? '' : 'none';
+  const cornerOn = t === 'rect' || targets.some((i) => i.kind === 'rect' || i.kind === 'rrect');
+  $('#sty-corner').style.display = cornerOn ? '' : 'none';
+  const rr = targets.find((i) => i.kind === 'rect' || i.kind === 'rrect');
+  $('#i-radius').value = rr ? +rrectRadius(rr).toFixed(1) : S.radius;
+  const marks = targets.filter((i) => MARK_KINDS.has(i.kind));
+  $('#sty-mark').style.display = MARK_KINDS.has(t) || marks.length ? '' : 'none';
+  $('#i-mark').value = marks.length ? +marks[0].h.toFixed(1) : stampSizeFor(MARK_KINDS.has(t) ? t : 'check');
   const tx = targets.find((i) => i.kind === 'text');
   const st = tx ? { fam: fontFam(tx), bold: !!tx.font?.bold, italic: !!tx.font?.italic, underline: !!tx.underline, strike: !!tx.strike } : S.textStyle;
   fillFontSelect(st.fam);
@@ -2123,6 +2135,32 @@ $('#i-font').onchange = async (e) => {
   await setTextStyle({ fam: v });
   if (S.styleTarget && S.items.includes(S.styleTarget)) { S.selected = new Set([S.styleTarget.id]); renderAllAnnots(); }
 };
+S.radius = loadJson(RADIUS_KEY, 0);
+S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) };
+$('#i-radius').onchange = (e) => {
+  S.radius = clamp(+e.target.value || 0, 0, 200); e.target.value = S.radius; saveJson(RADIUS_KEY, S.radius);
+  const sel = styleTargets().filter((i) => i.kind === 'rect' || i.kind === 'rrect');
+  if (sel.length) { snapshot(); sel.forEach((i) => (i.radius = S.radius)); changed(); }
+};
+// size of ticks, crosses and markers: the selected ones (kept centred) and the next ones placed
+function setMarkSize(h) {
+  h = clamp(Math.round(h * 2) / 2, 6, 144);
+  const sel = styleTargets().filter((i) => MARK_KINDS.has(i.kind));
+  const kinds = new Set(sel.map((i) => i.kind));
+  if (MARK_KINDS.has(S.tool)) kinds.add(S.tool);
+  for (const k of kinds) S.markSize[k] = h;
+  saveJson(MARK_SIZE_KEY, Object.fromEntries([...MARK_KINDS].map((k) => [k, S.markSize[k]])));
+  if (sel.length) {
+    snapshot();
+    for (const i of sel) { const cx = i.x + i.w / 2, cy = i.y + i.h / 2, a = i.w / i.h; i.h = h; i.w = h * a; i.x = cx - i.w / 2; i.y = cy - i.h / 2; }
+    changed();
+  }
+  $('#i-mark').value = h;
+  if (MARK_KINDS.has(S.tool) && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
+}
+$('#i-mark').onchange = (e) => setMarkSize(+e.target.value || 16);
+$('#mark-minus').onclick = () => setMarkSize((+$('#i-mark').value || 16) - 2);
+$('#mark-plus').onclick = () => setMarkSize((+$('#i-mark').value || 16) + 2);
 $('#i-dash').onchange = (e) => {
   S.dash = e.target.value || '';
   const sel = styleTargets().filter((i) => LINE_STYLE_KINDS.has(i.kind));
@@ -2734,10 +2772,10 @@ function itemOps(it, ctx) {
       ops.push(P.setGraphicsState(ctx.hlState()), P.setFillingRgbColor(r, g, b)); rect(it.x, it.y, it.w, it.h); ops.push(P.fill()); break;
     case 'whiteout': case 'redact':
       ops.push(P.setFillingRgbColor(r, g, b)); rect(it.x, it.y, it.w, it.h); ops.push(P.fill()); break;
-    case 'rect':
-      ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width)); rect(it.x, it.y, it.w, it.h); ops.push(P.stroke()); break;
-    case 'rrect': {
-      const rr = rrectRadius(it), k = 0.5522847498 * rr, { x, y, w, h } = it;
+    case 'rect': case 'rrect': {
+      const rr = rrectRadius(it);
+      if (!(rr > 0)) { ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width)); rect(it.x, it.y, it.w, it.h); ops.push(P.stroke()); break; }
+      const k = 0.5522847498 * rr, { x, y, w, h } = it;
       ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width),
         P.moveTo(x + rr, y), P.lineTo(x + w - rr, y), P.appendBezierCurve(x + w - rr + k, y, x + w, y + rr - k, x + w, y + rr),
         P.lineTo(x + w, y + h - rr), P.appendBezierCurve(x + w, y + h - rr + k, x + w - rr + k, y + h, x + w - rr, y + h),
