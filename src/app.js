@@ -237,6 +237,7 @@ function toast(msg, sub = '', ms = 2200) {          // short banner that fades a
 }
 function busy(on, text = 'Working…') { $('#busy').classList.toggle('on', on); $('#busy-text').textContent = text; }
 const measureCtx = document.createElement('canvas').getContext('2d');
+measureCtx.fontKerning = 'none';          // widths as the PDF will have them (PDF text isn't kerned)
 const fontCss = (it) => (it.font ? `${it.font.italic ? 'italic ' : ''}${it.font.bold ? 'bold ' : ''}${it.size}px ${it.font.css}` : `${it.size}px ${FONT_CSS}`);
 function textSize(it) {
   measureCtx.font = fontCss(it);
@@ -320,7 +321,15 @@ function bubbleGeom(it) {
 const CHECK_PTS = [[[0.12, 0.55], [0.4, 0.83], [0.9, 0.17]]];
 const CROSS_PTS = [[[0.18, 0.18], [0.82, 0.82]], [[0.82, 0.18], [0.18, 0.82]]];
 const stampWidth = (it) => Math.max(1, it.w * 0.13);
-const markerFont = (it) => it.h * (it.n >= 100 ? 0.4 : it.n >= 10 ? 0.5 : 0.6);
+// The number's size by its digits, then shrunk (for this marker only) when it would not fit across the
+// circle, measured in the bold font the saved PDF uses, so the screen and the file agree.
+let markerBold = null;
+function markerFont(it) {
+  const label = String(it.n), base = it.h * (label.length >= 3 ? 0.4 : label.length === 2 ? 0.5 : 0.6);
+  let w1;
+  try { w1 = (markerBold ||= PDFLib.StandardFontEmbedder.for('Helvetica-Bold')).widthOfTextAtSize(label, 1); } catch (e) { w1 = label.length * 0.6; }
+  return Math.min(base, (it.w * 0.8) / Math.max(w1, 0.01));
+}
 function contrastOn(hex) {
   const [r, g, b] = hexRgb(hex);
   return 0.299 * r + 0.587 * g + 0.114 * b > 0.6 ? '#000000' : '#ffffff';
@@ -656,16 +665,13 @@ async function liftLayer(bytes, meta) {
     page.node.set(P.PDFName.of('Contents'), doc.context.obj(keep));
     drop.forEach((r) => doc.context.delete(r));
   }
-  for (const [page] of plan) {           // our signature pictures, so a resave does not add another copy
-    const xo = page.node.Resources()?.lookup(P.PDFName.of('XObject'));
-    if (!(xo instanceof P.PDFDict)) continue;
-    for (const [name, ref] of xo.entries()) {
-      if (!name.asString().replace(/^\//, '').startsWith('QPImg')) continue;
-      xo.delete(name);
-      if (!(ref instanceof P.PDFRef)) continue;
-      const mask = doc.context.lookup(ref)?.dict?.get(P.PDFName.of('SMask'));
-      if (mask instanceof P.PDFRef) doc.context.delete(mask);
-      doc.context.delete(ref);
+  for (const [page] of plan) {           // our fonts, pictures and see-through settings, so a resave doesn't add more
+    const res = page.node.Resources();
+    if (!res) continue;
+    for (const kind of ['XObject', 'Font', 'ExtGState']) {
+      const d = res.lookup(P.PDFName.of(kind));
+      if (!(d instanceof P.PDFDict)) continue;
+      for (const [name] of d.entries()) if (name.asString().replace(/^\//, '').startsWith('QP')) d.delete(name);
     }
   }
   const info = doc.getInfoDict(), images = {};
@@ -681,7 +687,28 @@ async function liftLayer(bytes, meta) {
   if (imgRef instanceof P.PDFRef) doc.context.delete(imgRef);
   doc.catalog.delete(P.PDFName.of(META_KEY + 'Images'));
   info.delete(P.PDFName.of(META_KEY));
+  pruneUnreferenced(doc);
   return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items, images, hf: meta.hf || null };
+}
+// Drop every object nothing in the file refers to any more (what we took out on reopening), so saving
+// again and again doesn't make the file grow.
+function pruneUnreferenced(doc) {
+  const P = PDFLib, ctx = doc.context, seen = new Set(), stack = [];
+  const t = ctx.trailerInfo;
+  for (const k of ['Root', 'Info', 'Encrypt']) if (t[k]) stack.push(t[k]);
+  while (stack.length) {
+    const o = stack.pop();
+    if (o instanceof P.PDFRef) {
+      if (seen.has(o.tag)) continue;
+      seen.add(o.tag);
+      const v = ctx.lookup(o);
+      if (v) stack.push(v);
+    } else if (o instanceof P.PDFDict) { for (const [, v] of o.entries()) stack.push(v); }
+    else if (o instanceof P.PDFArray) { for (let i = 0; i < o.size(); i++) stack.push(o.get(i)); }
+    else if (o instanceof P.PDFStream) stack.push(o.dict);
+  }
+  if (!seen.size) return;
+  for (const [ref] of ctx.enumerateIndirectObjects()) if (!seen.has(ref.tag)) ctx.delete(ref);
 }
 const refKey = (r) => `${r.objectNumber} ${r.generationNumber}`;
 function contentRefs(node) {
@@ -3120,8 +3147,8 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   for (const [pi, list] of byPage) {
     if (redactPages.has(pi) || !pages[pi]) continue;
     const page = pages[pi];
-    page.node.normalize();
-    const before = contentRefs(page.node).map(refKey);
+    const before = contentRefs(page.node).map(refKey);   // taken before pdf-lib adds its q/Q wrapper streams, so those
+    page.node.normalize();                                // count as ours and are taken out again on reopening
     let fontName = null, hl = null, boldName = null;
     const imgNames = {};
     const ctx = {
@@ -4499,8 +4526,8 @@ async function importComments(pdf, bytes) {
       const made = parsePdfDate(a.creationDate), when = parsePdfDate(a.modificationDate) || made;
       if (a.subtype === 'Text' && a.id) {
         if (a.inReplyTo) { replies.push({ id: a.id, to: a.inReplyTo, author, text, date: when, state: a.state || undefined, stateModel: a.stateModel || undefined }); continue; }
-        const [x1, y1] = apply6(vt, a.rect[0], a.rect[1]), [x2, y2] = apply6(vt, a.rect[2], a.rect[3]);
-        const it = { id: 0, page: i, kind: 'note', x: Math.min(x1, x2), y: Math.min(y1, y2), w: NOTE_SIZE, h: NOTE_SIZE,
+        const [x, y] = apply6(vt, a.rect[0], a.rect[3]);        // the icon's pinned corner (see addNoteAnnots)
+        const it = { id: 0, page: i, kind: 'note', x, y, w: NOTE_SIZE, h: NOTE_SIZE,
                      color: a.color ? rgbHex(a.color) : '#ffd200', text, author, created: made || when, modified: when };
         if (a.name && a.name !== 'NoIcon') it.icon = a.name;
         if (Number.isInteger(a.annotationFlags)) it.flags = a.annotationFlags;
@@ -4547,6 +4574,7 @@ async function importComments(pdf, bytes) {
     page.node.set(P.PDFName.of('Annots'), doc.context.obj(keep));
   }
   for (const n of notes) delete n._ref;
+  pruneUnreferenced(doc);
   return { notes, others, bytes: await doc.save({ useObjectStreams: false }) };
 }
 // write the notes into the saved file as PDF comments (with replies as replies)
@@ -4554,9 +4582,10 @@ function addNoteAnnots(doc, pages) {
   const P = PDFLib, seen = new Set(), txt = (t) => P.PDFHexString.fromText(t || '');
   for (const it of S.items) {
     if (it.kind !== 'note' || !pages[it.page] || !S.pages[it.page]) continue;
-    const page = pages[it.page], m = invert(S.pages[it.page].transform);
-    const [ax, ay] = apply6(m, it.x, it.y), [bx, by] = apply6(m, it.x + it.w, it.y + it.h);
-    const rect = [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
+    // Viewers keep a comment icon upright and pin it by the top-left corner of its box in the file's own
+    // (unturned) coordinates, so that corner goes where the icon's top-left is shown, even on a turned page.
+    const page = pages[it.page], [px, py] = apply6(invert(S.pages[it.page].transform), it.x, it.y);
+    const rect = [px, py - it.h, px + it.w, py];
     let nm = it.nm || newNM();
     if (seen.has(nm)) nm = newNM();
     seen.add(nm);
@@ -5044,4 +5073,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };

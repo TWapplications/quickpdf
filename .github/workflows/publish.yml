@@ -30,6 +30,18 @@ jobs:
         run: ./get_libs.sh
       - name: Build
         run: QUICKPDF_VERSION="$(cat VERSION).${{ github.run_number }}" python build.py
+      - name: Saved-output check (saved files match the screen)
+        run: |
+          pip install pymupdf pillow numpy
+          (cd tests/saved-output && npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install --with-deps chromium)
+          NODE_PATH="$PWD/tests/saved-output/node_modules" tests/saved-output/run_all.sh "$PWD/tests/saved-output/out"
+      - name: Keep the check's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: saved-output-report
+          path: tests/saved-output/out
+          if-no-files-found: ignore
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

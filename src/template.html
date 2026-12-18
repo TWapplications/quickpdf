@@ -103,8 +103,8 @@ body.side-notes #notes-list { display: block; }
 #note-pop #np-close { border: 0; background: none; font-size: 14px; color: #6d6650; cursor: pointer; padding: 0 2px; }
 #np-replies { max-height: 160px; overflow: auto; border-left: 3px solid #e6d78f; padding-left: 8px; margin-top: 8px; }
 .np-reply { margin-bottom: 6px; line-height: 1.35; } .np-rh span { color: #6d6650; font-size: 11.5px; }
-#np-text { width: 100%; box-sizing: border-box; min-height: 92px; max-height: 50vh; resize: vertical; border: 1px solid #d9c76a; border-radius: 6px; padding: 7px 8px; font: inherit; font-size: 13.5px; line-height: 1.4; background: #fff; color: #111; }
-#np-text:focus { outline: 2px solid #e0b400; outline-offset: -1px; }
+#np-text { width: 100%; box-sizing: border-box; min-height: 92px; max-height: 50vh; resize: vertical; border: 1px solid #e6dfc0; border-radius: 6px; padding: 7px 8px; font: inherit; font-size: 13.5px; line-height: 1.4; background: #fff; color: #111; }
+#np-text:focus { outline: none; border-color: #cbb96a; box-shadow: 0 0 0 2px #f3e7a8; }
 #note-pop .np-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 #note-pop #np-del { color: #c62828; background: #fff; border: 1px solid #e3c9c9; border-radius: 6px; padding: 3px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
 #note-pop .np-hint { color: #8a8266; font-size: 11.5px; }
@@ -154,6 +154,8 @@ body.thumbs-on.side-notes #pagenav { right: 312px; }
 .page svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
 .page svg.hl { mix-blend-mode: multiply; pointer-events: none; }
 .page svg.ann { pointer-events: none; }
+/* no kerning for our own text: text written into a PDF isn't kerned, so the screen matches the saved file */
+.page svg text, .editor { font-kerning: none; }
 /* selectable text (pdf.js text layer, trimmed from pdf_viewer.css) */
 #pages { --scale-round-x: 1px; --scale-round-y: 1px; --total-scale-factor: 1; }
 .textLayer { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: clip; line-height: 1; text-align: initial;
