@@ -1097,7 +1097,9 @@ function buildThumbs() {
   $('#pagenav').classList.add('on');
   $('#pagenav').classList.toggle('single', !many);
   $('#nav-total').textContent = S.pages.length;
-  setThumbsShown(many && thumbsWanted());
+  // A one-page file has nothing to preview, so the panel stays shut unless the Comments or Bookmarks
+  // tab was in use (or the file asks to open with its bookmarks showing); its button stays either way.
+  setThumbsShown(thumbsWanted() && (many || sideTab() !== 'pages'));
 }
 async function pumpThumbs() {
   if (thumbBusy) return;
