@@ -950,6 +950,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <div class="set-sec"><div class="set-h">Comments</div><div class="set-info">Your name is shown as the author of comments you add. Comments by other people keep their names.</div>
     <div class="set-row"><input id="set-author" placeholder="Your name" autocomplete="name" style="min-width:220px"></div>
     <label class="set-check"><input type="checkbox" id="set-print-notes"> Print the comment symbols on the pages <span class="dim">(only the small note symbols: the comment text isn't printed)</span></label></div>
+  <div class="set-sec"><div class="set-h">Forms</div>
+    <label class="set-check"><input type="checkbox" id="set-scripts"> Run forms' own scripts <span class="dim">(totals, number and date formats, checks, fields that fill in from others). They run sealed off from everything but the form's fields, as in Firefox. Turned off, QuickPDF still does plain sums itself.</span></label></div>
   <div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
     <div class="set-row"><button id="set-folders">Quick saving folders…</button></div></div>
   <div class="row about"><span><b>QuickPDF</b> · Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>

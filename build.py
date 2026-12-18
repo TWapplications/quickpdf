@@ -38,7 +38,22 @@ def classic_worker(src: str) -> bytes:
     return src.encode()
 
 
+def sandbox_module():
+    """pdf.js's form-script sandbox and its QuickJS engine as one module: the engine is handed its .wasm
+    (embedded) instead of fetching it, so the page still loads nothing from anywhere."""
+    qjs = (PDFJS / "wasm" / "quickjs-eval.js").read_text()
+    assert qjs.count("export default QuickJS;") == 1
+    qjs = qjs.replace("export default QuickJS;", "")
+    sb = (PDFJS / "build" / "pdf.sandbox.min.mjs").read_text()
+    old = "const{default:e}=await(import(\n/*webpackIgnore: true*/\n/*@vite-ignore*/\n`${t}quickjs-eval.js`)),r=await e();"
+    assert sb.count(old) == 1, "pdf.sandbox.min.mjs changed: update sandbox_module()"
+    sb = sb.replace(old, "const e=QuickJS,r=await e({wasmBinary:globalThis.__quickpdfQuickJSWasm,locateFile:()=>\"quickpdf-embedded:quickjs.wasm\"});")
+    return (qjs + "\n" + sb).encode()
+
+
 resources = {
+    "sandbox.mjs": sandbox_module(),
+    "quickjs.wasm": (PDFJS / "wasm" / "quickjs-eval.wasm").read_bytes(),
     "pdf.mjs": (PDFJS / "build" / "pdf.min.mjs").read_bytes(),
     "pdf.worker.js": classic_worker((PDFJS / "build" / "pdf.worker.min.mjs").read_text()),
     "pdf-lib.js": (PDFLIB / "dist" / "pdf-lib.min.js").read_bytes(),

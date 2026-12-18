@@ -3897,6 +3897,7 @@ function renderSettingsStamp() {
 async function openSettings() {
   refreshSigSelect(); renderSettingsStamp();
   $('#set-author').value = noteAuthor(); $('#set-print-notes').checked = !!loadJson(PRINT_NOTES_KEY, false);
+  $('#set-scripts').checked = scriptsWanted();
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : 'No folders yet: Edge asks before each save';
   $('#dlg-settings').showModal();
@@ -3905,6 +3906,14 @@ $('#b-settings').onclick = openSettings;
 $('#set-close').onclick = () => $('#dlg-settings').close();
 $('#set-author').addEventListener('input', (e) => { saveJson(AUTHOR_KEY, e.target.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); });
 $('#set-print-notes').onchange = (e) => saveJson(PRINT_NOTES_KEY, e.target.checked);
+$('#set-scripts').onchange = async (e) => {
+  saveJson(SCRIPTS_KEY, e.target.checked);
+  if (S.pdf && !FORM.on) {                       // this file's fields: the scripts start or stop now (typed answers stay)
+    const vals = { ...S.formVals };
+    await loadFormFields(vals);
+    toast(e.target.checked ? 'Form scripts on' : 'Form scripts off', scriptsOn() ? 'this form\'s scripts are running' : e.target.checked ? 'this file has none' : 'QuickPDF does plain sums itself', 3500);
+  }
+};
 $('#set-sig-manage').onclick = () => { $('#dlg-settings').close(); openSigManager(); };
 $('#set-sig-new').onclick = () => { $('#dlg-settings').close(); newSignature(); };
 $('#set-folders').onclick = () => { $('#dlg-settings').close(); openFoldersDialog(false); };
@@ -5362,6 +5371,7 @@ function fieldNumber(name) {
 }
 function runCalcs() {                            // → the pages whose results changed
   const pages = new Set();
+  if (scriptsOn()) return pages;                 // the form's own scripts do the sums
   for (const name of S.calcOrder || []) {
     const ws = S.allFields.get(name), w0 = ws[0];
     const v = calcValue(w0.calc, fieldNumber);
@@ -5375,9 +5385,217 @@ function runCalcs() {                            // → the pages whose results 
   }
   return pages;
 }
+
+/* ---------- the form's own scripts, in a sealed-off sandbox ---------- */
+// Forms made in Adobe often carry scripts: totals, number and date formats, checks on what was typed, boxes that
+// fill in from others. They run in pdf.js's sandbox (the one Firefox uses): a separate small JavaScript engine
+// (QuickJS, compiled to WebAssembly) that can only see the form's fields and Adobe's form functions. It can't
+// reach this page, the internet, files or QuickPDF's saved settings. Settings can turn it off; then QuickPDF
+// does the plain sums itself (see runCalcs) and leaves other scripts alone.
+const SCRIPTS_KEY = 'quickpdf.formScripts.v1';
+const scriptsWanted = () => loadJson(SCRIPTS_KEY, true) !== false;
+const SCRIPT = { sb: null, pdf: null, ids: null, user: false, state: new Map() };
+let sandboxLoad = null;
+function loadSandbox() {
+  return (sandboxLoad ||= (async () => {
+    globalThis.__quickpdfQuickJSWasm = await resource('quickjs.wasm');
+    return import(await blobUrl('sandbox.mjs', 'text/javascript'));
+  })());
+}
+function stopScripts() {
+  const sb = SCRIPT.sb;
+  Object.assign(SCRIPT, { sb: null, pdf: null, ids: null, user: false, state: new Map() });
+  if (sb) try { sb.nukeSandbox(); } catch (e) { /* gone already */ }
+}
+const scriptsOn = () => !!SCRIPT.sb && SCRIPT.pdf === S.pdf;
+function toSandbox(ev, user = true) {
+  const sb = SCRIPT.sb;
+  if (!sb || SCRIPT.pdf !== S.pdf) return;
+  if (user) SCRIPT.user = true;
+  setTimeout(() => { if (SCRIPT.sb === sb) sb.dispatchEvent(ev); }, 0);
+}
+async function startScripts(pdf, objs, restored) {
+  stopScripts();
+  if (!scriptsWanted() || !objs) return false;
+  const has = (o) => o?.actions && (o.actions instanceof Map ? o.actions.size : Object.keys(o.actions).length);
+  const list = objs instanceof Map ? [...objs.values()].flat() : Object.values(objs).flat();
+  let docActions = null, order = null, meta = null;
+  try { [docActions, order, meta] = await Promise.all([pdf.getJSActions(), pdf.getCalculationOrderIds(), pdf.getMetadata().catch(() => null)]); }
+  catch (e) { return false; }
+  if (!list.some(has) && !docActions) return false;          // nothing to run: no sandbox at all
+  if (pdf !== S.pdf) return false;
+  try {
+    const mod = await loadSandbox();
+    const sb = await mod.QuickJSSandbox();
+    if (pdf !== S.pdf) { sb.nukeSandbox(); return false; }
+    sb.create({ objects: objs, calculationOrder: order, appInfo: { platform: navigator.platform, language: navigator.language },
+                docInfo: { ...(meta?.info || {}), filename: S.fileName || '', numPages: pdf.numPages, actions: docActions } });
+    Object.assign(SCRIPT, { sb, pdf, ids: new Set(list.map((o) => o.id)), user: false, state: new Map() });
+  } catch (e) { console.warn('Form scripts could not start; doing plain sums instead', e); stopScripts(); return false; }
+  toSandbox({ id: 'doc', name: 'Open' }, false);
+  const cur = currentPage(), pg = S.pages[cur];
+  pg?.proxy?.getJSActions().then((actions) => toSandbox({ id: 'page', name: 'PageOpen', pageNumber: cur + 1, actions }, false)).catch(() => {});
+  // answers brought back by recovery: tell the scripts, so the totals take them in
+  for (const [id, v] of Object.entries(restored || {})) {
+    const w = S.widgetById.get(id);
+    if (w?.type === 'text') toSandbox({ id, name: 'Keystroke', value: String(v ?? ''), willCommit: true, commitKey: 1, selStart: 0, selEnd: 0 }, false);
+  }
+  return true;
+}
+const fieldState = (id) => SCRIPT.state.get(id) || SCRIPT.state.set(id, { formatted: null, committed: null, focused: false, waiting: false, queue: [], commitLater: null }).get(id);
+let scriptPages = new Set(), scriptTimer = 0;
+// what the scripts change: values, formatted values, hidden or locked fields; also a few viewer commands
+window.addEventListener('updatefromsandbox', (e) => {
+  if (!scriptsOn()) return;
+  const d = { ...(e.detail || {}) }, { id, siblings, command, value } = d;
+  if (!id) {
+    if (command === 'print') printDoc();
+    else if (command === 'SaveAs') saveAs();
+    else if (command === 'page-num') goToPage(value);
+    else if (command === 'FirstPage') goToPage(0);
+    else if (command === 'LastPage') goToPage(S.pages.length - 1);
+    else if (command === 'NextPage') goToPage(currentPage() + 1);
+    else if (command === 'PrevPage') goToPage(currentPage() - 1);
+    else if (command === 'error') console.warn('Form script:', value);
+    else if (command === 'println') console.log('Form script:', value);
+    return;
+  }
+  delete d.id; delete d.siblings;
+  for (const fid of siblings ? [id, ...siblings] : [id]) {
+    const w = S.widgetById.get(fid);
+    if (!w) { if (SCRIPT.ids?.has(fid)) S.pdf.annotationStorage.setValue(fid, d); continue; }
+    if (scriptUpdate(w, d)) scriptPages.add(w.page);
+  }
+  clearTimeout(scriptTimer);
+  scriptTimer = setTimeout(() => { const p = scriptPages; scriptPages = new Set(); if (p.size) refreshFieldPages(p); }, 30);
+});
+function scriptUpdate(w, d) {                   // → true when the page needs drawing again
+  const el = w.el, st = fieldState(w.id), store = S.pdf.annotationStorage;
+  let redraw = false;
+  if ('value' in d) {
+    let v = d.value;
+    if (w.type === 'checkbox') v = v !== 'Off' && v !== false && v != null;
+    else if (w.type === 'radiobutton') v = v === true || (v != null && v === w.exportValues);
+    else v = v == null ? '' : String(v);
+    if (fieldValue(w) !== v) { if (SCRIPT.user) { S.dirty = true; updateTitle(); } redraw = true; }
+    S.formVals[w.id] = v;
+    store.setValue(w.id, { value: v });
+    st.formatted = null;
+    if (el && 'value' in el && w.type !== 'checkbox' && w.type !== 'radiobutton') el.value = v;
+  }
+  if ('formattedValue' in d && w.type === 'text') {
+    st.formatted = d.formattedValue;
+    store.setValue(w.id, { formattedValue: d.formattedValue });
+    if (el && el !== document.activeElement && d.formattedValue != null) el.value = d.formattedValue;
+    redraw = true;
+  }
+  if (d.selRange && el === document.activeElement && el.setSelectionRange) try { el.setSelectionRange(...d.selRange); } catch (e) { /* not a text box */ }
+  if (d.selRange && st.waiting && el) setTimeout(() => keyDone(w, el), 0);       // the answer to a key: the next one can go
+  const hide = 'hidden' in d ? !!d.hidden : 'display' in d ? d.display % 2 === 1 : null;
+  if (hide !== null) { if (el) el.style.visibility = hide ? 'hidden' : ''; store.setValue(w.id, { noView: hide, noPrint: hide }); redraw = true; }
+  if ('print' in d) store.setValue(w.id, { noPrint: !d.print });
+  if ('readonly' in d && el) el.disabled = !!d.readonly;
+  if ('editable' in d && el) el.disabled = !d.editable;
+  if ('charLimit' in d && el && 'maxLength' in el) { if (d.charLimit) el.maxLength = d.charLimit; else el.removeAttribute('maxLength'); }
+  if (d.focus && el) setTimeout(() => el.focus(), 0);
+  if (Array.isArray(d.items) && el?.tagName === 'SELECT') {
+    el.innerHTML = d.items.map((o) => `<option value="${esc(o.exportValue)}">${esc(o.displayValue)}</option>`).join('');
+    store.setValue(w.id, { items: d.items });
+  }
+  return redraw;
+}
+// what someone does in a field, told to the scripts the way Adobe and Firefox tell them
+const hasAction = (w, k) => (w.actions instanceof Map ? w.actions.has(k) : !!w.actions?.[k]);
+pagesEl.addEventListener('focusin', (e) => {
+  const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
+  if (!w || !scriptsOn()) return;
+  const st = fieldState(w.id);
+  if (st.focused) return;
+  st.focused = true;
+  if (w.type === 'text') { st.committed = el.value; st.commitKey = 1; }
+  if (hasAction(w, 'Focus')) toSandbox({ id: w.id, name: 'Focus', value: 'value' in el && w.type !== 'checkbox' && w.type !== 'radiobutton' ? el.value : fieldValue(w) });
+});
+pagesEl.addEventListener('focusout', (e) => {
+  const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
+  if (!w || !scriptsOn()) return;
+  const st = fieldState(w.id);
+  st.focused = false;
+  if (w.type === 'text') commitText(w, el, st.commitKey || 1);
+  if (hasAction(w, 'Blur')) toSandbox({ id: w.id, name: 'Blur', value: w.type === 'text' ? el.value : fieldValue(w) });
+  if (w.type === 'text' && st.formatted != null) setTimeout(() => { if (document.activeElement !== el && st.formatted != null) el.value = st.formatted; }, 0);
+});
+pagesEl.addEventListener('keydown', (e) => {
+  const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
+  if (!w || w.type !== 'text' || !scriptsOn()) return;
+  const st = fieldState(w.id);
+  st.commitKey = 1;
+  let key = -1;
+  if (e.key === 'Escape') key = 0;
+  else if (e.key === 'Enter' && el.tagName !== 'TEXTAREA') key = 2;
+  else if (e.key === 'Tab') st.commitKey = 3;
+  else if ((st.waiting || st.queue.length) && /^(Home|End|ArrowLeft|ArrowRight)$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); st.queue.push({ nav: e.key, shift: e.shiftKey });     // moving the caret waits for the keys before it
+  }
+  if (key !== -1) commitText(w, el, key);
+}, true);
+function commitText(w, el, key) {                // Enter, Tab, Esc or leaving the field: the script checks the whole value
+  const st = fieldState(w.id);
+  if (st.waiting || st.queue.length) { st.commitLater = key; return; }      // after the keys still on their way
+  if (st.committed === el.value) return;
+  st.committed = el.value;
+  toSandbox({ id: w.id, name: 'Keystroke', value: el.value, willCommit: true, commitKey: key, selStart: el.selectionStart, selEnd: el.selectionEnd });
+}
+// a field with its own keystroke script (numbers only, dates…): each key goes to the script, which answers with the new value
+pagesEl.addEventListener('beforeinput', (e) => {
+  const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
+  if (!w || w.type !== 'text' || !scriptsOn() || !hasAction(w, 'Keystroke') || e.isComposing) return;
+  const key = { type: e.inputType, data: e.data ?? (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop' ? e.dataTransfer?.getData('text/plain') || '' : '') };
+  e.preventDefault();
+  const st = fieldState(w.id);
+  if (st.waiting) st.queue.push(key);            // typing faster than the script answers: each key waits its turn
+  else sendKey(w, el, key);
+});
+function sendKey(w, el, key) {
+  const st = fieldState(w.id), { value, selectionStart: a, selectionEnd: b } = el;
+  let s0 = a, s1 = b;
+  if (key.type === 'deleteContentBackward' && a === b) s0 = Math.max(0, a - 1);
+  else if (key.type === 'deleteContentForward' && a === b) s1 = b + 1;
+  else if (key.type === 'deleteWordBackward') { while (s0 > 0 && !/\w/.test(value[s0 - 1])) s0--; while (s0 > 0 && /\w/.test(value[s0 - 1])) s0--; }
+  else if (key.type === 'deleteWordForward') { const m = value.substring(a).match(/^\W*\w*/); if (m) s1 += m[0].length; }
+  st.committed = null; st.waiting = true;
+  clearTimeout(st.timer);
+  st.timer = setTimeout(() => keyDone(w, el), 500);        // a script that never answers doesn't hold the field forever
+  toSandbox({ id: w.id, name: 'Keystroke', value, change: key.data || '', willCommit: false, selStart: s0, selEnd: s1 });
+}
+function moveCaret(el, { nav, shift }) {
+  const n = el.value.length, a = el.selectionStart, b = el.selectionEnd, back = el.selectionDirection === 'backward';
+  const head = back ? a : b, anchor = back ? b : a;
+  const to = nav === 'Home' ? 0 : nav === 'End' ? n : Math.max(0, Math.min(n, (shift ? head : nav === 'ArrowLeft' ? a : b) + (shift || a === b ? (nav === 'ArrowLeft' ? -1 : 1) : 0)));
+  if (!shift) el.setSelectionRange(to, to);
+  else el.setSelectionRange(Math.min(anchor, to), Math.max(anchor, to), to < anchor ? 'backward' : 'forward');
+}
+function keyDone(w, el) {
+  const st = fieldState(w.id);
+  if (!st.waiting) return;
+  st.waiting = false; clearTimeout(st.timer);
+  while (st.queue.length && st.queue[0].nav) moveCaret(el, st.queue.shift());
+  if (st.queue.length) sendKey(w, el, st.queue.shift());
+  else if (st.commitLater != null) { const k = st.commitLater; st.commitLater = null; commitText(w, el, k); }
+}
+function scriptChoice(w, el) {                   // a tick box, radio button or list changed
+  if (!scriptsOn()) return;
+  if (w.type === 'combobox' || w.type === 'listbox') {
+    const opt = el.selectedOptions?.[0];
+    toSandbox({ id: w.id, name: 'Keystroke', value: el.value, change: opt?.textContent ?? el.value, changeEx: el.value, willCommit: true, commitKey: 1, keyDown: false });
+    for (const name of ['Validate', 'Action']) if (hasAction(w, name)) toSandbox({ id: w.id, name, value: el.value });
+  } else {
+    const v = fieldValue(w);
+    for (const name of ['Validate', 'Action']) toSandbox({ id: w.id, name, value: v });
+  }
+}
 let calcTimer = 0;
 function calcSoon() {                            // typing: the totals follow a moment later
-  if (!S.calcOrder?.length) return;
+  if (!S.calcOrder?.length || scriptsOn()) return;
   clearTimeout(calcTimer);
   calcTimer = setTimeout(() => { const p = runCalcs(); if (p.size) refreshFieldPages(p); }, 120);
 }
@@ -5390,7 +5608,8 @@ async function loadFormFields(vals = null) {
   let objs = null;
   try { objs = await pdf.getFieldObjects(); } catch (e) { console.warn('form fields', e); }
   if (pdf !== S.pdf || token !== S.docToken || mine !== formToken) return 0;
-  S.allFields = new Map(); S.calcOrder = [];
+  S.allFields = new Map(); S.calcOrder = []; S.widgetById = new Map();
+  stopScripts();
   const jsOf = (f, k) => { const a = f.actions instanceof Map ? f.actions.get(k) : f.actions?.[k]; return Array.isArray(a) ? a.join('\n') : a || ''; };
   for (const [name, list] of (objs instanceof Map ? [...objs] : Object.entries(objs || {}))) {   // a Map in pdf.js 6
     for (const f of list) {
@@ -5399,6 +5618,7 @@ async function loadFormFields(vals = null) {
       if (f.type === 'text') { w.num = numFromJs(jsOf(f, 'Format')); w.calc = calcFromJs(jsOf(f, 'Calculate')); if (w.calc?.op === 'JS') w.calc = null; }
       if (!S.allFields.has(name)) S.allFields.set(name, []);
       S.allFields.get(name).push(w);
+      S.widgetById.set(w.id, w);
       if (!f.editable || f.hidden || !f.rect || !(f.page >= 0) || !S.pages[f.page]) continue;
       if (!S.fields.has(f.page)) S.fields.set(f.page, []);
       S.fields.get(f.page).push(w);
@@ -5407,10 +5627,12 @@ async function loadFormFields(vals = null) {
   }
   const calcs = [...S.allFields].filter(([, ws]) => ws[0].calc).map(([n]) => n);
   S.calcOrder = calcOrder(calcs, (n) => calcDeps(S.allFields.get(n)[0].calc));
-  if (vals) { for (const [id, v] of Object.entries(vals)) { const w = S.fieldById.get(id); if (w) storeField(w, v); } runCalcs(); }
+  if (vals) for (const [id, v] of Object.entries(vals)) { const w = S.fieldById.get(id); if (w) storeField(w, v); }
   S.fieldTabs = S.fieldById.size ? await fieldTabOrder(S.baseBytes) : null;
   if (pdf !== S.pdf || token !== S.docToken || mine !== formToken) return 0;
   for (const pg of S.pages) placeFields(pg);
+  if (!FORM.on && await startScripts(pdf, objs, vals)) { if (pdf !== S.pdf) return 0; }
+  else if (vals) runCalcs();
   if (vals && Object.keys(S.formVals).length) refreshFieldPages(new Set([...S.fields.keys()]));
   return S.fieldById.size;
 }
@@ -5519,12 +5741,13 @@ pagesEl.addEventListener('change', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w) return;
   if (w.type === 'text') refreshFieldPages(new Set([...sameName(w).map((o) => o.page), ...runCalcs()]));
-  else if (w.type === 'combobox' || w.type === 'listbox') refreshFieldPages(new Set([...setField(w, el.value, el), ...runCalcs()]));
+  else if (w.type === 'combobox' || w.type === 'listbox') { refreshFieldPages(new Set([...setField(w, el.value, el), ...runCalcs()])); scriptChoice(w, el); }
 });
 pagesEl.addEventListener('click', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w || (w.type !== 'checkbox' && w.type !== 'radiobutton')) return;
   refreshFieldPages(new Set([...setField(w, w.type === 'radiobutton' ? true : !fieldValue(w)), ...runCalcs()]));
+  scriptChoice(w, el);
 });
 pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-field'); if (el) el.classList.add('editing'); });
 pagesEl.addEventListener('focusout', (e) => {
@@ -5825,6 +6048,7 @@ async function enterFormMode(restore = null) {
   if (S.editor) commitEditor();
   if (NOTE) closeNote();
   $('#toast').classList.remove('on');           // "this is a form you can fill" no longer applies
+  stopScripts();                                 // the form is being changed: its scripts start again after Done
   busy(true, 'Opening the form…');
   try {
     if (!restore && Object.keys(S.formVals).length) await loadBaseBytes(await currentBytes(), S.items);   // typed answers stay
@@ -7288,6 +7512,7 @@ async function closeListFile(i) {
   }
 }
 function closeDocument() {                    // the last tab was closed: back to the start screen
+  stopScripts();
   ++S.docToken;
   if (S.editor) commitEditor();
   thumbObserver?.disconnect(); thumbQueue.clear(); thumbsEl.innerHTML = ''; textQueue.clear();
@@ -7360,4 +7585,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { SCRIPT, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
