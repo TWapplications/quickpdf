@@ -27,7 +27,10 @@ button, select, input { font: inherit; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
 .bar1 { gap: 13px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
 .bar1 > .btn { align-self: center; }
-#b-settings { margin-left: auto; }
+#corner { margin-left: auto; display: flex; flex-direction: column; justify-content: center; gap: 1px; margin-block: -5px; }   /* settings and help, stacked so they fit beside Style */
+#corner .btn { height: 19px; padding: 0 6px; display: flex; align-items: center; justify-content: center; }
+#corner svg { width: 15px; height: 15px; }
+.pair { flex: 1 0 auto; }
 .pair { display: flex; gap: 8px; align-items: stretch; }   /* Style and Signature stay on the same row */
 .grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 3px 6px; }
 .grp .cap { position: absolute; top: -8px; left: 9px; padding: 0 5px; line-height: 14px; border-radius: 4px;
@@ -48,7 +51,7 @@ button, select, input { font: inherit; }
 #b-save { position: relative; }
 #b-save.dirty::after { content: ''; position: absolute; top: 3px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: #ffa726; box-shadow: 0 0 0 2px #1f2329; }
 .btn:disabled { opacity: .4; cursor: default; background: transparent; }
-#g-style { min-width: 640px; }
+#g-style { min-width: 580px; }
 #g-style select, #g-style .num, #g-style .fmt { height: 22px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }          /* room for the text controls, so the toolbar doesn't jump when they appear */
 .sty { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
 #i-font, #i-dash { background: #2a2f37; color: var(--bar-fg); border: 1px solid #3a404a; border-radius: 6px; padding: 3px 4px; font: inherit; font-size: 12.5px; }
@@ -402,9 +405,12 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <span id="sty-line" class="sty"><span class="label">Thickness</span><input class="num" id="i-width" type="number" min="1" max="20" value="2" title="Thickness of outlines, lines, underlines and arrows (1–20)">
       <select id="i-dash" title="Line style"><option value="">━━ Solid</option><option value="dash">╍╍ Dashed</option><option value="dot">┈┈ Dotted</option></select></span>
   </div>
-  </div>
+  <div id="corner">
   <button class="btn icon" id="b-settings" title="Settings: signatures, stamp size, quick saving folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-  <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
+    <button class="btn" id="b-help" title="Keyboard shortcuts">?</button>
+  </div>
+  </div>
+
 </div>
 
 <div id="tabs" role="tablist"></div>
