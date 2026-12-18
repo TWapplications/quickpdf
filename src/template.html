@@ -65,6 +65,25 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #file-name { color: var(--bar-fg); min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #unsaved { color: #ffb74d; margin-left: 10px; white-space: nowrap; display: none; }
 #unsaved.on { display: inline; }
+#lock-badge { display: none; margin-right: 12px; white-space: nowrap; cursor: pointer; opacity: .55; }
+#lock-badge.on { display: inline; } #lock-badge:hover { opacity: 1; text-decoration: underline; }
+#lock-badge.locked { opacity: 1; color: #ffd27a; }
+#dlg-pass { width: min(440px, 94vw); }
+#dlg-pass p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #333; }
+#dlg-pass input[type=password], #dlg-pass input[type=text], #dlg-protect input[type=password] { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 8px 10px; border: 1px solid #b9c1cc; border-radius: 6px; }
+#dlg-pass .pass-show { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 13px; color: #555; }
+#dlg-pass .err, #dlg-protect .err { color: #c62828; font-size: 13px; min-height: 1.2em; margin: 4px 0 8px; }
+#dlg-protect { width: min(500px, 94vw); }
+#dlg-protect .pr-chk { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 4px 0 10px; }
+#dlg-protect #pr-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 4px 26px; }
+#dlg-protect #pr-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #444; font-weight: 600; }
+#dlg-protect #pr-fields.off { opacity: .45; }
+#dlg-protect #pr-keep { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: #667; }
+#dlg-protect .pr-limits { background: #f3f6f9; border-radius: 8px; padding: 10px 12px; margin: 12px 0 6px; font-size: 13.5px; }
+#dlg-protect .pr-limits ul { margin: 6px 0 8px; padding-left: 20px; } #dlg-protect .pr-limits li { margin: 2px 0; }
+#dlg-protect .pr-limits .pr-chk { margin: 4px 0 0; }
+#dlg-protect .pr-hint { margin: 0 0 8px; font-size: 12.5px; color: #555; }
+#dlg-protect .pr-note { font-size: 12.5px; color: #555; line-height: 1.45; margin: 12px 0 4px; }
 #signed-badge { display: none; margin-right: 12px; color: #9fd3a8; white-space: nowrap; cursor: help; }
 #signed-badge.on { display: inline; }
 #dlg-signed { width: min(520px, 94vw); }
@@ -721,7 +740,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </div>
 <div id="org-ghost"></div>
 </div>
-<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="signed-badge" title="">🔏 Digitally signed</span><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
+<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="lock-badge" role="button" tabindex="0"></span><span id="signed-badge" title="">🔏 Digitally signed</span><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
 <div id="busy"><span id="busy-text">Working…</span></div>
 
@@ -913,6 +932,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
     <tr><td>Forms</td><td>PDFs with fill-in fields (shown with a light blue tint): click a field and type, tick boxes with a click, Tab goes to the next field. Saving fills in the real form, so Adobe and others see your answers</td></tr>
     <tr><td>Form</td><td>Form (top left) prepares a fill-in form: pick Text, Multi-line, Tick box, Radio button, Drop-down, Date or Signature in the bar, then click on the page or drag a box. Names come from the words next to each field (rename them at the right). Fields with the same name share one answer; radio buttons placed one after another form a group. Ctrl+D duplicates (for table rows). New fields copy the font, size, colour, border and fill of the nearest field already there, so boxes added to an existing form match it; change them in the panel (Font: Helvetica, Times, Courier, or a font the form already includes). Done writes real form fields that Adobe, Edge and phones can fill in; Ctrl+Z undoes it. Fields from other programs can be moved, renamed or deleted too</td></tr>
+    <tr><td>Passwords</td><td>A PDF that needs a password asks for it when it opens, and stays protected with the same password when you save. Click the lock at the bottom right to add, change or remove a password. Limits the author set (no printing, no changes…) are kept; to go past them, type the permissions password when asked</td></tr>
     <tr><td>Signed PDFs</td><td>A PDF with a digital signature (certificate) shows 🔏 at the bottom right. Save asks first, because saving over it makes the signature show as invalid: Save as a copy keeps the signed original untouched</td></tr>
     <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If Edge closes, crashes or the computer restarts before you save, QuickPDF offers them back the next time it opens</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
@@ -929,6 +949,27 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <p>To keep the signed original as it is, save your changes as a copy.</p>
   <div class="row"><button id="signed-over" title="Overwrite the signed file anyway">Save over it anyway</button><span class="grow"></span>
     <button id="signed-cancel">Cancel</button><button class="primary" id="signed-copy">Save as a copy…</button></div>
+</dialog>
+<dialog id="dlg-pass">
+  <h2 id="pass-title">🔒 Password</h2>
+  <p id="pass-text"></p>
+  <input id="pass-input" type="password" autocomplete="off" spellcheck="false" aria-label="Password">
+  <label class="pass-show"><input type="checkbox" id="pass-show"> Show what I type</label>
+  <p class="err" id="pass-err"></p>
+  <div class="row"><span class="grow"></span><button id="pass-cancel">Cancel</button><button class="primary" id="pass-ok">OK</button></div>
+</dialog>
+<dialog id="dlg-protect">
+  <h2>🔒 Password &amp; permissions</h2>
+  <label class="pr-chk"><input type="checkbox" id="pr-on"> Ask for a password to open this PDF</label>
+  <div id="pr-fields">
+    <label>Password<input type="password" id="pr-pw" autocomplete="new-password" spellcheck="false"></label>
+    <label>Type it again<input type="password" id="pr-pw2" autocomplete="new-password" spellcheck="false"></label>
+    <p id="pr-keep"></p>
+  </div>
+  <div id="pr-limits"></div>
+  <p class="pr-note">Saved with AES-256 encryption, which Adobe, Edge, Chrome, Mac Preview and phones all open. Keep the password somewhere safe: if it is forgotten, nobody can open the file, QuickPDF included. Changes here take effect when you save.</p>
+  <p class="err" id="pr-err"></p>
+  <div class="row"><span class="grow"></span><button id="pr-cancel">Cancel</button><button class="primary" id="pr-ok">OK</button></div>
 </dialog>
 <dialog id="dlg-recover">
   <h2>Recover unsaved work?</h2>

@@ -597,8 +597,21 @@ async function openFile(file, handle = null) {
   const token = ++S.docToken;
   busy(true, 'Opening…');
   try {
-    let bytes = new Uint8Array(await file.arrayBuffer());
-    let pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
+    let bytes = new Uint8Array(await file.arrayBuffer()), lock = null;
+    const unlock = async () => {                 // password or limits: work on a plain copy, protected again when saved
+      const u = await unlockPdf(bytes, file.name);
+      if (!u) return false;
+      bytes = u.bytes; lock = u.lock;
+      return true;
+    };
+    if (looksEncrypted(bytes) && !(await unlock())) return false;
+    let pdf;
+    try { pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise; }
+    catch (e) {                                  // protected, though the quick look didn't see it
+      if (e?.name !== 'PasswordException' || lock) throw e;
+      if (!(await unlock())) return false;
+      pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
+    }
     let items = [], hf = null;
     // Our own earlier annotations? Lift them off the pages so they are editable again.
     let custom = null;
@@ -629,7 +642,8 @@ async function openFile(file, handle = null) {
     if (S.pdf) closeDoc(S.pdf);
     if (NOTE) closeNote(true);
     Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, others, undo: [], redo: [],
-                       dirty: false, selected: new Set() });
+                       dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes } });
+    showLock();
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
     buildThumbs();                   // before zooming: the preview panel changes the width available
@@ -644,12 +658,16 @@ async function openFile(file, handle = null) {
            '', 5000);
     loadFormFields().then((n) => {
       if (n && token === S.docToken) toast('This PDF is a form you can fill in', 'Click a field and type · Tab goes to the next field', 5000);
-    }).then(() => { if (token === S.docToken) checkSigned(); });
+    }).then(() => { if (token === S.docToken) checkSigned(); })
+      .then(() => {
+        if (token !== S.docToken || !S.lock || S.signed) return;
+        if (S.lock.user) toast('🔒 Password-protected PDF', 'it stays protected with the same password when you save', 5000);
+        else toast('🔒 The author has limited this PDF', permsText(S.lock.perms).filter(([, v]) => v !== 'allowed').map(([k, v]) => `${k}: ${v}`).join(' · '), 7000, true);
+      });
     return true;
   } catch (e) {
     console.error(e);
-    alert((e && e.name === 'PasswordException') ? 'This PDF is password protected, which isn\'t supported yet.'
-                                                : 'Could not open this file:\n' + e.message);
+    alert('Could not open this file:\n' + e.message);
   } finally { busy(false); }
 }
 
@@ -3284,6 +3302,7 @@ async function save() {
     if (c === 'copy') return saveAs();
     S.signedOk = true;                        // asked once for this file
   }
+  if (!(await lockAllows('save'))) return;
   // Permissions first (Edge only allows asking right after a key press or click), then build the file.
   let target = null;
   try { target = await folderHandleFor(S.fileHandle); } catch (e) { console.warn(e); }
@@ -3302,11 +3321,245 @@ async function save() {
   }
   const handle = target || S.fileHandle;
   await writeOut(async () => {
-    const bytes = await buildPdf();
+    const bytes = await protect(await buildPdf());
     const w = await handle.createWritable();
     await w.write(bytes); await w.close();
     return S.fileHandle.name;
   });
+}
+
+/* ---------- Password-protected PDFs ---------- */
+// qpdf (compiled to WebAssembly) takes the encryption off when a PDF opens, so everything else works on a
+// plain copy, and puts it back when it is saved: the same open password, the author's limits kept.
+// Passwords stay in memory only. S.lock: { user: open password or '', owner: permissions password if known,
+// perms: the author's limits (null: none), plain: the bytes as opened, orig: the encrypted file }
+let qpdfLoad = null;
+function loadQpdf() {
+  return (qpdfLoad ||= (async () => {
+    const url = await blobUrl('qpdf.js', 'text/javascript');
+    await new Promise((ok, fail) => {
+      const s = document.createElement('script');
+      s.src = url; s.onload = ok; s.onerror = () => fail(new Error('qpdf failed to load'));
+      document.head.appendChild(s);
+    });
+    const factory = window.Module;
+    window.Module = undefined;
+    // qpdf only knows how to fetch its .wasm file, and this page fetches nothing: hand it the embedded copy
+    const wasm = await resource('qpdf.wasm'), wasmUrl = 'quickpdf-embedded:qpdf.wasm', realFetch = window.fetch.bind(window);
+    window.fetch = (u, o) => (u === wasmUrl ? Promise.resolve(new Response(wasm, { headers: { 'Content-Type': 'application/wasm' } })) : realFetch(u, o));
+    return { factory, wasmUrl };
+  })());
+}
+async function qpdf(args, input) {               // runs qpdf once: { code, out, bytes } (0 fine, 2 error, 3 warnings)
+  const { factory, wasmUrl } = await loadQpdf();
+  let out = '', q, code;
+  const keep = [console.log, console.warn, console.error];        // qpdf writes its messages to the console it finds when it starts
+  console.log = console.warn = console.error = (...a) => { out += a.join(' ') + '\n'; };
+  try {
+    q = await factory({ noInitialRun: true, print: (s) => (out += s + '\n'), printErr: (s) => (out += s + '\n'), locateFile: () => wasmUrl });
+    q.FS.writeFile('/in.pdf', input);
+    code = q.callMain(args);
+  } catch (e) { code = typeof e?.status === 'number' ? e.status : 2; if (typeof e?.status !== 'number') out += String(e); }
+  finally { [console.log, console.warn, console.error] = keep; }
+  let bytes = null;
+  if (code === 0 || code === 3) { try { bytes = q.FS.readFile('/out.pdf'); } catch (e) { /* no output asked for */ } }
+  return { code, out, bytes };
+}
+function looksEncrypted(b) {                     // the trailer names /Encrypt: near the end, or the start (fast web view)
+  const find = (from, to) => {
+    for (let i = from; i < to - 8; i++) if (b[i] === 0x2f && b[i + 1] === 0x45 && b[i + 2] === 0x6e && b[i + 3] === 0x63 && b[i + 4] === 0x72 && b[i + 5] === 0x79 && b[i + 6] === 0x70 && b[i + 7] === 0x74) return true;
+    return false;
+  };
+  const n = b.length, M = 2 << 20;
+  return n <= 2 * M ? find(0, n) : find(0, M) || find(n - M, n);
+}
+function parseLock(out, pw, needed) {
+  const yes = (k) => new RegExp('^' + k + ': allowed', 'mi').test(out);
+  const isOwner = /supplied password is owner password/i.test(out), userShown = (out.match(/^User password = (.*)$/m) || [])[1];
+  const perms = { print: yes('print high resolution') ? 'full' : yes('print low resolution') ? 'low' : 'none',
+                  all: yes('modify anything'), annotate: yes('modify annotations'), forms: yes('modify forms'),
+                  assembly: yes('modify document assembly'), extract: yes('extract for any purpose') };
+  const free = perms.print === 'full' && perms.all && perms.extract;
+  return { user: needed ? (userShown || pw) : '', owner: isOwner ? pw : null, perms: free ? null : perms };
+}
+// passwords that worked in this window, newest first: tried before asking again (switching back to a file,
+// a batch of statements that share one password). Kept in memory only, gone when the window closes.
+const KNOWN_PW = [];
+function rememberPw(pw) {
+  if (!pw) return;
+  const i = KNOWN_PW.indexOf(pw);
+  if (i >= 0) KNOWN_PW.splice(i, 1);
+  KNOWN_PW.unshift(pw); KNOWN_PW.length = Math.min(KNOWN_PW.length, 12);
+}
+// a plain copy of an encrypted PDF, asking for its password if it needs one; null if the person gives up
+async function unlockPdf(bytes, name) {
+  let pw = '', needed = false, err = '';
+  let r = await qpdf(['--decrypt', '/in.pdf', '/out.pdf'], bytes);
+  for (const k of KNOWN_PW) {
+    if (r.bytes || !/password/i.test(r.out)) break;
+    needed = true; pw = k;
+    r = await qpdf([`--password=${k}`, '--decrypt', '/in.pdf', '/out.pdf'], bytes);
+  }
+  while (!r.bytes && /password/i.test(r.out)) {
+    needed = true;
+    busy(false);
+    pw = await askPassword({ title: '🔒 This PDF needs a password', text: `Type the password to open <b>${esc(name)}</b>.`, ok: 'Open', err });
+    if (pw === null) return null;
+    busy(true, 'Opening…');
+    r = await qpdf([`--password=${pw}`, '--decrypt', '/in.pdf', '/out.pdf'], bytes);
+    err = 'That password isn\'t right. Try again (capital letters count).';
+  }
+  if (!r.bytes) throw new Error('This PDF is protected and could not be unlocked' + (r.out.trim() ? ` (${r.out.trim().split('\n').pop()})` : '.'));
+  rememberPw(pw);
+  const info = await qpdf(['--show-encryption', ...(pw ? [`--password=${pw}`] : []), '/in.pdf'], bytes);
+  const lock = parseLock(info.out, pw, needed);
+  if (lock.perms && !lock.owner) for (const k of KNOWN_PW.filter((x) => x !== pw)) {      // a permissions password given before
+    if (/supplied password is owner password/i.test((await qpdf(['--show-encryption', `--password=${k}`, '/in.pdf'], bytes)).out)) { lock.owner = k; break; }
+  }
+  return { bytes: r.bytes, lock: lock.user || lock.perms ? { ...lock, orig: bytes } : null };
+}
+function askPassword({ title, text, ok = 'OK', err = '' }) {       // the typed password, or null
+  const d = $('#dlg-pass'), inp = $('#pass-input');
+  $('#pass-title').textContent = title; $('#pass-text').innerHTML = text; $('#pass-ok').textContent = ok;
+  $('#pass-err').textContent = err; inp.value = ''; inp.type = 'password'; $('#pass-show').checked = false;
+  return new Promise((res) => {
+    const done = (v) => { d.onclose = null; d.close(); res(v); };
+    $('#pass-ok').onclick = () => done(inp.value);
+    $('#pass-cancel').onclick = () => done(null);
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); done(inp.value); } };
+    d.onclose = () => res(null);
+    d.showModal();
+    inp.focus();
+  });
+}
+$('#pass-show').onchange = (e) => { $('#pass-input').type = e.target.checked ? 'text' : 'password'; $('#pass-input').focus(); };
+async function isOwnerPassword(pw) {
+  if (!S.lock?.orig || !pw) return false;
+  const r = await qpdf(['--show-encryption', `--password=${pw}`, '/in.pdf'], S.lock.orig);
+  return /supplied password is owner password/i.test(r.out);
+}
+async function askOwner(why) {                   // the permissions password, checked; true once known
+  let err = '';
+  for (;;) {
+    const pw = await askPassword({ title: '🔒 Limited by the author', ok: 'Unlock', err,
+      text: `The author of <b>${esc(S.fileName || 'this PDF')}</b> doesn't allow ${why}. If you have its <b>permissions password</b> (also called the owner password), type it to go ahead.` });
+    if (pw === null) return false;
+    busy(true, 'Checking…');
+    const okPw = await isOwnerPassword(pw).finally(() => busy(false));
+    if (okPw) { S.lock.owner = pw; rememberPw(pw); showLock(); return true; }
+    err = 'That isn\'t the permissions password.';
+  }
+}
+function changeKind() {                          // what saving would change, for the author's limits
+  if (S.items.some((i) => i.kind !== 'note') || S.hf || S.baseBytes !== S.lock?.plain || FORM.on) return 'other';
+  if (S.items.length) return 'annotate';
+  if (Object.keys(S.formVals || {}).length) return 'forms';
+  return 'none';
+}
+async function lockAllows(what) {               // 'save' or 'print'
+  const L = S.lock;
+  if (!L?.perms || L.owner) return true;
+  if (what === 'print') return L.perms.print !== 'none' || askOwner('printing');
+  const k = changeKind(), p = L.perms;
+  if (p.all || k === 'none' || (k === 'annotate' && p.annotate) || (k === 'forms' && (p.forms || p.annotate))) return true;
+  return askOwner(k === 'forms' ? 'filling in its form' : k === 'annotate' ? 'adding comments' : 'changes to it');
+}
+const randomPassword = () => bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
+async function protect(bytes, L = S.lock) {      // the saved file, encrypted again as it was (AES-256)
+  if (!L || (!L.user && !L.perms)) return bytes;
+  const p = L.perms || { print: 'full', all: true, annotate: true, forms: true, assembly: true, extract: true };
+  const modify = p.all ? 'all' : p.annotate ? 'annotate' : p.forms ? 'form' : p.assembly ? 'assembly' : 'none';
+  const owner = L.owner || (L.perms ? randomPassword() : L.user);
+  const r = await qpdf(['--encrypt', L.user || '', owner, '256', `--print=${p.print}`, `--modify=${modify}`, `--extract=${p.extract ? 'y' : 'n'}`,
+                        '--', '/in.pdf', '/out.pdf'], bytes);
+  if (!r.bytes) throw new Error('Could not protect the saved file' + (r.out.trim() ? ` (${r.out.trim().split('\n').pop()})` : ''));
+  return r.bytes;
+}
+function permsText(p) {
+  return [['Printing', { full: 'allowed', low: 'low quality only', none: 'not allowed' }[p.print]],
+          ['Changes', p.all ? 'allowed' : p.annotate ? 'comments and form filling only' : p.forms ? 'form filling only' : p.assembly ? 'arranging pages only' : 'not allowed'],
+          ['Copying text', p.extract ? 'allowed' : 'not allowed']];
+}
+function showLock() {
+  const b = $('#lock-badge'), L = S.lock;
+  b.classList.toggle('on', !!S.pdf);
+  b.classList.toggle('locked', !!(L?.user || L?.perms));
+  b.textContent = L?.user ? '🔒 Password' : L?.perms ? '🔒 Limited' : '🔓';
+  b.title = L?.user ? 'Opens with a password. Click to change or remove it'
+          : L?.perms ? 'The author has limited what can be done with this PDF. Click for details'
+          : 'No password. Click to add one';
+}
+// the Password & permissions window (click the lock in the bottom bar)
+async function openProtect() {
+  if (!S.pdf) return;
+  const d = $('#dlg-protect'), L = S.lock || { user: '', owner: null, perms: null, plain: S.baseBytes, orig: null };
+  const locked = () => !!(L.perms && !L.owner);       // changing the open password needs the permissions password
+  let keepLimits = true;
+  const draw = () => {
+    const on = $('#pr-on').checked;
+    $('#pr-on').disabled = locked();
+    $('#pr-fields').classList.toggle('off', !on || locked());
+    for (const el of ['#pr-pw', '#pr-pw2']) $(el).disabled = !on || locked();
+    $('#pr-keep').textContent = L.user ? 'Leave these empty to keep the current password.' : '';
+    let h = '';
+    if (L.perms) {
+      h = `<div class="pr-limits"><b>Limits set by the author</b><ul>${permsText(L.perms).map(([k, v]) => `<li>${k}: ${v}</li>`).join('')}</ul>`;
+      h += L.owner ? `<label class="pr-chk"><input type="checkbox" id="pr-limit"${keepLimits ? ' checked' : ''}> Keep these limits when saving</label>`
+                   : `<p class="pr-hint">QuickPDF keeps these limits. To change them or the password, unlock with the permissions password.</p>
+                      <button id="pr-owner">Enter permissions password…</button>`;
+      h += '</div>';
+    }
+    $('#pr-limits').innerHTML = h;
+    $('#pr-owner')?.addEventListener('click', async () => {
+      const oc = d.onclose; d.onclose = null; d.close();          // step out for the password, then come back
+      if (await askOwner('changing its password or limits')) L.owner = S.lock.owner;
+      d.showModal(); d.onclose = oc; draw();
+    });
+    $('#pr-limit')?.addEventListener('change', (e) => { keepLimits = e.target.checked; });
+  };
+  $('#pr-on').checked = !!L.user; $('#pr-pw').value = $('#pr-pw2').value = ''; $('#pr-err').textContent = '';
+  $('#pr-on').onchange = draw;
+  draw();
+  const res = await new Promise((ok) => {
+    $('#pr-ok').onclick = () => {
+      const on = $('#pr-on').checked, a = $('#pr-pw').value, b = $('#pr-pw2').value;
+      if (on && !locked()) {
+        if (!a && !L.user) { $('#pr-err').textContent = 'Type a password.'; return; }
+        if (a !== b) { $('#pr-err').textContent = 'The two passwords are different.'; return; }
+      }
+      d.onclose = null; d.close();
+      ok({ user: locked() ? L.user : on ? a || L.user : '', perms: L.perms && (keepLimits || !L.owner) ? L.perms : null });
+    };
+    $('#pr-cancel').onclick = () => { d.onclose = null; d.close(); ok(null); };
+    d.onclose = () => ok(null);
+    d.showModal();
+    ($('#pr-on').checked && !locked() ? $('#pr-pw') : $('#pr-ok')).focus();
+  });
+  if (!res || (res.user === L.user && res.perms === L.perms)) return;
+  S.lock = res.user || res.perms ? { ...L, user: res.user, perms: res.perms } : (L.orig ? { ...L, user: '', perms: null } : null);
+  DRAFT.bytes = null;                              // the recovery copy is written again, protected the new way
+  S.dirty = true; updateTitle(); showLock();
+  const what = res.user ? (L.user && res.user !== L.user ? 'The new password' : 'The password') : 'No password';
+  status(`${what}${res.perms ? ' and the author\'s limits' : ''} will be used when you save (Ctrl+S).`, 8000);
+  toast(res.user ? '🔒 Password set' : '🔓 Password removed', 'save to apply it to the file', 4000);
+}
+$('#lock-badge').onclick = openProtect;
+$('#lock-badge').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProtect(); } };
+// recovery copies of a protected PDF are kept encrypted too: the changes with a key made from its password
+async function sealKey(pw, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(obj, pw) {
+  const L = S.lock;
+  if (!L.seal || L.seal.pw !== pw) { const salt = crypto.getRandomValues(new Uint8Array(16)); L.seal = { pw, salt, key: await sealKey(pw, salt) }; }
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, L.seal.key, new TextEncoder().encode(JSON.stringify(obj))));
+  return { salt: L.seal.salt, iv, data };
+}
+async function unseal(s, pw) {
+  const key = await sealKey(pw, s.salt);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: s.iv }, key, s.data)));
 }
 
 /* ---------- Digitally signed PDFs ---------- */
@@ -3466,16 +3719,22 @@ async function writeDraft() {
   if (!S.dirty || !S.pdf || !S.baseBytes) return;
   DRAFT.busy = true;
   try {
-    const meta = { session: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
-                   images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, form: { ...S.formVals },
-                   handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig } : null };
-    const bytes = DRAFT.bytes !== S.baseBytes ? S.baseBytes : null;
+    let meta = { session: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
+                 images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, form: { ...S.formVals },
+                 handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig } : null };
+    const plain = S.baseBytes;
+    let bytes = DRAFT.bytes !== plain ? plain : null;
+    if (S.lock?.user) {                         // password-protected: the file and the changes are kept encrypted
+      const { session, name, time, handle, page, pages, ...rest } = meta;
+      meta = { session, name, time, handle, page, pages, sealed: await seal(rest, S.lock.user) };
+      if (bytes) bytes = await protect(bytes, { ...S.lock, perms: null, owner: null });
+    }
     const put = (m) => idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => {
       tx.objectStore(DRAFT_STORE).put(m, SESSION);
       if (bytes) tx.objectStore(DRAFT_BYTES).put(bytes, SESSION);
     });
     try { await put(meta); } catch (e) { if (!meta.handle) throw e; meta.handle = null; await put(meta); }   // a file link that can't be kept
-    if (bytes) DRAFT.bytes = bytes;
+    if (bytes) DRAFT.bytes = plain;
     DRAFT.written = true;
     if (!S.dirty) await dropDraft();               // saved while this copy was being written
   } catch (e) {
@@ -3516,10 +3775,10 @@ async function offerRecovery() {
   const dlg = $('#dlg-recover');
   if (!list.length) { if (dlg.open) dlg.close(); return; }
   $('#rec-list').innerHTML = list.map((m) => {
-    const its = (() => { try { return JSON.parse(m.items); } catch (e) { return []; } })(), f = Object.keys(m.form || {}).length;
+    const its = (() => { try { return JSON.parse(m.items || '[]'); } catch (e) { return []; } })(), f = Object.keys(m.form || {}).length;
     const c = its.filter((i) => i.kind === 'note').length, n = its.length - c;
     const what = [n ? `${n} markup${n === 1 ? '' : 's'}` : '', c ? `${c} comment${c === 1 ? '' : 's'}` : '', f ? 'form answers' : '',
-                  m.hf ? 'header & footer' : ''].filter(Boolean).join(', ') || 'page changes';
+                  m.hf ? 'header & footer' : ''].filter(Boolean).join(', ') || (m.sealed ? 'changes (needs its password)' : 'page changes');
     return `<div class="rec-item"><div class="rec-txt"><b>${esc(m.name)}</b><span>Changed ${esc(whenText(m.time))} · ${esc(what)}</span></div>` +
            `<button class="primary" data-rec="${esc(m.session)}">Recover</button><button data-drop="${esc(m.session)}">Discard</button></div>`;
   }).join('');
@@ -3538,8 +3797,15 @@ async function recoverDraft(session) {
   if (S.dirty && !confirm('You have unsaved changes in the open file. Open the recovered file instead?')) return;
   $('#dlg-recover').close();
   S.dirty = false;
+  const tok = S.docToken;
   await openFiles([{ file: new File([bytes], meta.name, { type: 'application/pdf' }), name: meta.name }]);
-  if (!S.pdf || S.baseBytes?.length !== bytes.length) return;
+  if (!S.pdf || S.docToken === tok || S.fileName !== meta.name) return;
+  if (meta.sealed) {                              // a protected PDF: its changes open with the same password
+    let rest = null;
+    for (const pw of [S.lock?.user, S.lock?.owner].filter(Boolean)) { try { rest = await unseal(meta.sealed, pw); break; } catch (e) { /* next */ } }
+    if (!rest) { alert('The file opened, but its unsaved changes are locked with the password to open it. Open it with that password (not the permissions password) to get them back.'); return; }
+    Object.assign(meta, rest);
+  }
   Object.assign(S.images, meta.images || {});
   S.items = JSON.parse(meta.items || '[]');
   S.hf = meta.hf ? JSON.parse(meta.hf) : null;
@@ -3588,6 +3854,7 @@ async function saveAs(redacted = false) {
   if (!S.pdf) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
+  if (!(await lockAllows('save'))) return;
   let handle = null;
   if (window.showSaveFilePicker) {
     try {
@@ -3595,7 +3862,7 @@ async function saveAs(redacted = false) {
     } catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
   const ok = await writeOut(async () => {
-    const bytes = await buildPdf({ redacted });
+    const bytes = await protect(await buildPdf({ redacted }));
     if (handle) { const w = await handle.createWritable(); await w.write(bytes); await w.close(); return handle.name; }
     download(bytes, suggested);
     return suggested + ' (to your Downloads folder)';
@@ -3632,6 +3899,7 @@ function download(bytes, name) {
 async function printDoc() {
   if (!S.pdf) return;
   if (S.editor) commitEditor();
+  if (!(await lockAllows('print'))) return;
   busy(true, 'Preparing for print…');
   let pdf = null;
   const urls = [];
@@ -4064,7 +4332,15 @@ async function orgInsertFiles(files, at = orgInsertAt()) {
     for (const f of files) {
       if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') continue;
       try {
-        const bytes = new Uint8Array(await f.arrayBuffer());
+        let bytes = new Uint8Array(await f.arrayBuffer());
+        if (looksEncrypted(bytes)) {
+          const u = await unlockPdf(bytes, f.name);
+          busy(true, 'Adding pages…');
+          if (!u) continue;
+          const p = u.lock?.perms;
+          if (p && !u.lock.owner && !p.all && !p.assembly) { alert(`The author of ${f.name} doesn't allow its pages to be used in other files.`); continue; }
+          bytes = u.bytes;
+        }
         const pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
         const key = String(orgUid++);
         ORG.ext.set(key, { name: f.name, bytes, pdf });
@@ -6176,14 +6452,14 @@ function closeDocument() {                    // the last tab was closed: back t
   if (NOTE) closeNote(true);
   closeFind();
   if (FORM.on) { FORM.on = false; document.body.classList.remove('form-mode'); }
-  Object.assign(S, { signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
+  Object.assign(S, { lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
   document.body.classList.remove('thumbs-on');
   $('#pagenav').classList.remove('on');
   $('#empty').style.display = '';
   showSplash();
-  updateTitle(); updateButtons(); updateFileSwitcher(); showSigned();
+  updateTitle(); updateButtons(); updateFileSwitcher(); showSigned(); showLock();
   status('Ready.');
 }
 $('#tabs').addEventListener('click', (e) => {
@@ -6240,4 +6516,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };

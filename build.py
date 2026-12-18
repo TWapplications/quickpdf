@@ -43,6 +43,8 @@ resources = {
     "pdf.worker.js": classic_worker((PDFJS / "build" / "pdf.worker.min.mjs").read_text()),
     "pdf-lib.js": (PDFLIB / "dist" / "pdf-lib.min.js").read_bytes(),
     "fontkit.js": (LIBS / "fontkit" / "package" / "dist" / "fontkit.umd.min.js").read_bytes(),
+    "qpdf.js": (LIBS / "qpdf" / "package" / "dist" / "qpdf.js").read_bytes(),
+    "qpdf.wasm": (LIBS / "qpdf" / "package" / "dist" / "qpdf.wasm").read_bytes(),
 }
 for f in sorted((PDFJS / "standard_fonts").iterdir()):
     if f.suffix.lower() in (".pfb", ".ttf"):
@@ -66,6 +68,10 @@ res_html = "\n".join(f'<script type="application/x-quickpdf" data-res="{k}">{pac
                      for k, v in resources.items())
 licences.append("===== fontkit/package (@pdf-lib/fontkit 1.1.1) =====\nMIT License. A fork by the pdf-lib project of fontkit by Devon Govett, "
                 "both published under the MIT License (see package.json in the npm package).")
+licences.append("===== qpdf/package (@neslinesli93/qpdf-wasm 0.3.1) =====\n" + (LIBS / "qpdf" / "package" / "LICENSE").read_text() +
+                "\nIt contains qpdf 12.2.0 (https://qpdf.sourceforge.io), copyright Jay Berkenbilt and contributors, under the "
+                "Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0), built with zlib (zlib License) and "
+                "libjpeg-turbo (IJG and BSD-style licences).")
 lic_text = "\n\n".join(licences).replace("</", "<\\/")
 res_html += f'\n<script type="text/plain" id="third-party-licences">\nQuickPDF bundles the following open-source components.\n\n{lic_text}\n</script>'
 
