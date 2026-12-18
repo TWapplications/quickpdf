@@ -1308,6 +1308,7 @@ function renderAnnots(pi) {
   const pg = S.pages[pi];
   if (!pg) return;
   let hl = '', ann = '', sel = '';
+  if (FORM.on && FORM.tabView) FORM.tabNums = new Map(tabOrderOf(pi).map((f, i) => [f.id, i + 1]));
   for (const it of S.items) {
     if (it.page !== pi) continue;
     if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
@@ -1336,6 +1337,7 @@ function undo() {
   if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
   if (S.undo.at(-1)?.bm !== undefined && !S.undo.at(-1).doc) { bmRestore(S.undo.pop(), S.redo); return; }
   if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
+  if (FORM.tabView && FORM.tabNext) FORM.tabNext.n = Math.max(0, FORM.tabNext.n - 1);   // choosing the tab order: back one click
   S.redo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.undo.pop());
   S.selected = new Set([...S.selected].filter((id) => S.items.some((i) => i.id === id)));
@@ -1562,6 +1564,12 @@ viewer.addEventListener('pointerdown', (e) => {
       status(pg.text ? 'Start the drag on a word. (Pictures of text, like scans, can\'t be selected — use the Draw version.)'
                      : 'This page has no selectable text (it may be a scan). Use the Draw version from the Hide menu.', 6000);
     }
+    return;
+  }
+  if (FORM.on && FORM.tabView) {               // choosing the tab order: a click numbers the field, nothing moves
+    e.preventDefault();
+    const it = hitItem(pg.index, x, y);
+    if (it) tabClick(it);
     return;
   }
   if (S.tool === 'select') {
@@ -3733,7 +3741,7 @@ async function writeDraft() {
   try {
     let meta = { session: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, form: { ...S.formVals },
-                 handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig } : null,
+                 handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
                  bm: S.bmTouched ? JSON.stringify(S.bm) : null };
     const plain = S.baseBytes;
     let bytes = DRAFT.bytes !== plain ? plain : null;
@@ -5175,6 +5183,8 @@ async function loadFormFields(vals = null) {
     }
   }
   if (vals) for (const [id, v] of Object.entries(vals)) { const w = S.fieldById.get(id); if (w) storeField(w, v); }
+  S.fieldTabs = S.fieldById.size ? await fieldTabOrder(S.baseBytes) : null;
+  if (pdf !== S.pdf || token !== S.docToken || mine !== formToken) return 0;
   for (const pg of S.pages) placeFields(pg);
   if (vals && Object.keys(S.formVals).length) refreshFieldPages(new Set([...S.fields.keys()]));
   return S.fieldById.size;
@@ -5206,14 +5216,37 @@ function refreshFieldPages(pages) {           // draw those pages again, with th
   for (const pi of pages) { const pg = S.pages[pi]; if (pg) { pg.gen = (pg.gen || 0) + 1; pg.baseScale = 0; if (pg.detail) pg.detailScale = 0; } }
   scheduleRender(0);
 }
+// how Tab goes through each page's fields, as Adobe and Edge do it: the page's Rows or Columns setting, else the
+// order the page lists its fields in (Map: field id → place in the list)
+async function fieldTabOrder(bytes) {
+  const out = new Map();
+  if (!bytes || bytes.length > 40e6) return out;                    // a huge file: reading order will do
+  try {
+    const P = PDFLib, doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
+    doc.getPages().forEach((page, i) => {
+      const t = page.node.get(P.PDFName.of('Tabs'))?.decodeText?.();
+      if (t === 'R' || t === 'C') { out.set(i, t); return; }
+      const a = page.node.Annots(), m = new Map();
+      if (a) for (let k = 0; k < a.size(); k++) { const r = a.get(k); if (r instanceof P.PDFRef) m.set(`${r.objectNumber}R${r.generationNumber || ''}`, k); }
+      out.set(i, m);
+    });
+  } catch (e) { console.warn('tab order', e); }
+  return out;
+}
 function placeFields(pg) {
   pg.forms?.remove(); pg.forms = null;
   const list = S.fields.get(pg.index);
   if (!list?.length) return;
   const box = document.createElement('div');
   box.className = 'forms';
-  const top = (w) => { const a = apply6(pg.transform, w.rect[0], w.rect[3]), b = apply6(pg.transform, w.rect[2], w.rect[1]); return [Math.min(a[1], b[1]), Math.min(a[0], b[0])]; };
-  const order = list.map((w) => [w, ...top(w)]).sort((p, q) => (Math.abs(p[1] - q[1]) > 4 ? p[1] - q[1] : p[2] - q[2])).map((p) => p[0]);   // Tab: reading order
+  const how = S.fieldTabs?.get(pg.index);
+  let order;
+  if (how instanceof Map && list.every((w) => how.has(w.id))) order = list.slice().sort((a, b) => how.get(a.id) - how.get(b.id));
+  else {                                                     // rows (also when unknown) or columns, as the form builder shows them
+    const boxes = list.map((f) => { const a = apply6(pg.transform, f.rect[0], f.rect[1]), b = apply6(pg.transform, f.rect[2], f.rect[3]);
+      return { f, x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) }; });
+    order = bandOrder(boxes, how === 'C').map((o) => o.f);
+  }
   for (const w of order) {
     const [x1, y1, x2, y2] = w.rect;
     const pts = [[x1, y1], [x2, y1], [x1, y2], [x2, y2]].map(([x, y]) => apply6(pg.transform, x, y));
@@ -5328,7 +5361,8 @@ function fieldFontCss(font) {                              // [family, weight] f
   const std = STD_FONTS[dr ? dr.std : font] || STD_FONTS.Helv;
   return [dr ? `"${dr.label}", ${std[2]}` : std[2], std[3]];
 }
-const FORM = { on: false, type: 'text', bytes: null, orig: [], drFonts: [], undoLen: 0, redoBefore: null, itemsBefore: null, before: null, panelKey: null };
+const FORM = { on: false, type: 'text', bytes: null, orig: [], drFonts: [], undoLen: 0, redoBefore: null, itemsBefore: null, before: null, panelKey: null,
+               tabView: false, tabSig: '', tabNext: null, tabNums: null };
 const isField = (it) => it.kind === 'field';
 const defaultDateFmt = () => (/^en-US/i.test(navigator.language || '') ? 'mm/dd/yyyy' : 'dd/mm/yyyy');
 function fieldSig(its) {
@@ -5356,6 +5390,13 @@ function fieldSvg(it, z) {
   const tag = (it.name || '?') + (it.ftype === 'radio' && it.opt ? ` = ${it.opt}` : '') + (it.required ? ' *' : '');
   const ts = Math.min(9.5 / z, 14);                     // about the same size on screen at any zoom
   out += `<text x="${it.x}" y="${it.y - 2}" font-size="${ts}" font-family="${FONT_CSS}" fill="${c}" stroke="#fff" stroke-width="${2.4 / z}" paint-order="stroke" font-weight="600">${esc(tag)}</text>`;
+  const n = FORM.tabView && FORM.tabNums?.get(it.id);
+  if (n) {                                              // the tab-order view: the field's number, in a badge on its left edge
+    const r = Math.min(10 / z, 16), done = FORM.tabNext?.page === it.page && n <= FORM.tabNext.n;
+    const bx = it.w < 4 * r ? it.x - r - 2 / z : it.x;     // a tick box: beside it, not over it
+    out += `<circle cx="${bx}" cy="${cy}" r="${r}" fill="${done ? '#1e9e57' : '#e8710a'}" stroke="#fff" stroke-width="${1.5 / z}"/>`
+         + `<text x="${bx}" y="${cy}" dy="0.36em" text-anchor="middle" font-size="${r * (n > 99 ? 0.95 : 1.15)}" font-family="${FONT_CSS}" font-weight="700" fill="#fff">${n}</text>`;
+  }
   return out;
 }
 // the label next to a field, from the page's own words: to its left (or right, for tick boxes), else just above
@@ -5450,8 +5491,9 @@ async function finishNewField(it) {
 /* ---------- entering and leaving the mode ---------- */
 async function importFormFields(bytes) {
   const P = PDFLib, doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
-  const pages = doc.getPages(), where = new Map();
-  pages.forEach((p, i) => { const a = p.node.Annots(); if (a) for (let k = 0; k < a.size(); k++) { const r = a.get(k); if (r instanceof P.PDFRef) where.set(r.tag, i); } });
+  const pages = doc.getPages(), where = new Map(), slot = new Map();
+  pages.forEach((p, i) => { const a = p.node.Annots(); if (a) for (let k = 0; k < a.size(); k++) { const r = a.get(k); if (r instanceof P.PDFRef) { where.set(r.tag, i); slot.set(r.tag, k); } } });
+  const tabsOf = (i) => { const t = pages[i].node.get(P.PDFName.of('Tabs'))?.decodeText?.(); return ['R', 'C', 'S'].includes(t) ? t : 'M'; };
   let fields = [];
   try { fields = doc.getForm().getFields(); } catch (e) { console.warn('form', e); }
   const items = [], orig = [], N = (n) => P.PDFName.of(n);
@@ -5512,7 +5554,7 @@ async function importFormFields(bytes) {
         const pts = [[r.x, r.y], [r.x + r.width, r.y + r.height]].map(([px, py]) => apply6(pg.transform, px, py));
         const mk = w.getAppearanceCharacteristics(), bw = w.getBorderStyle?.()?.getWidth?.();
         const bc = pdfColorHex(mk?.getBorderColor()), st = styleOf(w.getDefaultAppearance?.() || fieldDA);
-        const it = { id: S.nextId++, page: pi, kind: 'field', ftype: type, name, src: name,
+        const it = { id: S.nextId++, page: pi, kind: 'field', ftype: type, name, src: name, wref: ref.tag, tab: slot.get(ref.tag), tabs: tabsOf(pi),
                      x: Math.min(pts[0][0], pts[1][0]), y: Math.min(pts[0][1], pts[1][1]), w: Math.abs(pts[1][0] - pts[0][0]), h: Math.abs(pts[1][1] - pts[0][1]),
                      ...st, align: 0, maxLen: 0, required: f.isRequired(), readOnly: f.isReadOnly(),
                      border: !!bc && (bw ?? 1) > 0, bc: bc || FIELD_STYLE.bc, bw: Math.max(1, Math.min(3, bw || 1)), bg: pdfColorHex(mk?.getBackgroundColor()), value: '' };
@@ -5549,6 +5591,7 @@ async function enterFormMode(restore = null) {
                           itemsBefore: JSON.stringify(S.items.filter((i) => !isField(i))), panelKey: null });
     S.redo = [];
     S.items.push(...imp.items);
+    FORM.tabSig = restore?.tabSig ?? tabSigOf(S.items.filter(isField));
     document.body.classList.add('form-mode');
     setTool('select');
     S.selected.clear();
@@ -5563,6 +5606,7 @@ async function enterFormMode(restore = null) {
 }
 function leaveFormMode() {
   FORM.on = false;
+  setTabView(false);
   document.body.classList.remove('form-mode');
   setTool('select');
   formRepaint();
@@ -5606,7 +5650,7 @@ async function applyFormMode() {
   }
   const fields = S.items.filter(isField);
   const others = S.items.filter((i) => !isField(i));
-  if (fields.every((f) => f.src) && FORM.orig.every((o) => fieldSig(fields.filter((f) => f.src === o.name)) === o.sig)) {
+  if (fields.every((f) => f.src) && FORM.orig.every((o) => fieldSig(fields.filter((f) => f.src === o.name)) === o.sig) && tabSigOf(fields) === FORM.tabSig) {
     S.undo.length = Math.min(S.undo.length, FORM.undoLen); S.redo = FORM.redoBefore || [];
     leaveFormMode(); renderAllAnnots(); status('Form unchanged.', 3000); return true;
   }
@@ -5657,7 +5701,8 @@ async function writeFormFields(srcBytes, fields) {
   }
   const groups = new Map();
   for (const f of fields.filter(fresh)) { if (!groups.has(f.name)) groups.set(f.name, []); groups.get(f.name).push(f); }
-  const used = new Set(), stdFonts = {}, N3 = (v) => +v.toFixed(3);
+  const used = new Set(), stdFonts = {}, N3 = (v) => +v.toFixed(3), refOf = new Map();
+  const lastWidget = (fld, f) => { const ws = fld.acroField.getWidgets(); refOf.set(f.id, ctx.getObjectRef(ws[ws.length - 1].dict)); };
   const af = form.acroForm.dict;
   let drd = af.lookup(N('DR'));
   if (!(drd instanceof P.PDFDict)) { drd = ctx.obj({}); af.set(N('DR'), drd); }
@@ -5698,7 +5743,7 @@ async function writeFormFields(srcBytes, fields) {
       if (val) { try { fld.setText(f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val); } catch (e) { console.warn(e); } }
       common(fld, f0);
       const ts = await textStyle(f0);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); }
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); lastWidget(fld, f); }
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
       if (type === 'date') {
@@ -5708,12 +5753,12 @@ async function writeFormFields(srcBytes, fields) {
       }
     } else if (type === 'check') {
       const fld = form.createCheckBox(name);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); }
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); lastWidget(fld, f); }
       if (its.some((i) => i.value)) fld.check();
       common(fld, f0);
     } else if (type === 'radio') {
       const fld = form.createRadioGroup(name);
-      for (const f of its) { const { page, opt } = place(f); fld.addOptionToPage(f.opt, page, opt); }
+      for (const f of its) { const { page, opt } = place(f); fld.addOptionToPage(f.opt, page, opt); lastWidget(fld, f); }
       fld.acroField.getWidgets().forEach((w, i) => { if (!its[i]?.bg) w.getAppearanceCharacteristics()?.dict.delete(N('BG')); });   // no white disc over the page
       const on = its.find((i) => i.value);
       if (on) fld.select(on.opt);
@@ -5724,7 +5769,7 @@ async function writeFormFields(srcBytes, fields) {
       if (f0.value && opts.includes(f0.value)) fld.select(f0.value);
       common(fld, f0);
       const ts = await textStyle(f0);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); }
+      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); lastWidget(fld, f); }
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
     } else if (type === 'signature') {
@@ -5741,21 +5786,119 @@ async function writeFormFields(srcBytes, fields) {
         const sig = ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: P.PDFHexString.fromText(f.name), F: 4, P: page.ref,
                               Rect: [opt.x, opt.y, opt.x + opt.width, opt.y + opt.height], MK: { R: rot }, AP: { N: ctx.register(ap) } });
         const ref = ctx.register(sig);
+        refOf.set(f.id, ref);
         page.node.addAnnot(ref);
         form.acroForm.addField(ref);
       }
     }
   }
   form.updateFieldAppearances();
-  for (const i of used) pages[i].node.set(N('Tabs'), N('R'));     // Tab goes through the fields in reading order
+  // tab order: on the pages with new fields, or on every page with fields when the order was changed
+  const mode = tabMode(fields), again = tabSigOf(fields) !== FORM.tabSig;
+  for (const i of again ? new Set(fields.map((f) => f.page)) : used) {
+    const node = pages[i].node, annots = node.Annots();
+    if (mode === 'S') continue;                                  // the document's tags decide: left as it was
+    if (mode === 'M') node.delete(N('Tabs')); else node.set(N('Tabs'), N(mode));   // own order: readers follow the list below
+    if (!annots) continue;
+    // the fields listed on the page in that order too, for readers that go by the list
+    const at = new Map();
+    for (let k = 0; k < annots.size(); k++) { const r = annots.get(k); if (r instanceof P.PDFRef) at.set(r.tag, k); }
+    const want = tabOrderOf(i, fields).map((f) => refOf.get(f.id)?.tag ?? f.wref).filter((t) => t && at.has(t));
+    const refs = want.map((t) => annots.get(at.get(t))), slots = want.map((t) => at.get(t)).sort((a, b) => a - b);
+    slots.forEach((k, j) => annots.set(k, refs[j]));
+  }
   return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
 }
+
+
+/* ---------- tab order ---------- */
+// The order the Tab key goes through the fields. PDF readers go page by page; on each page the order is Rows
+// (left to right, then down), Columns (down, then across) or the file's own list of fields, which "My own order"
+// sets by clicking the fields one after another. The setting rides on the field items, so Ctrl+Z covers it.
+const TAB_MODES = { R: ['Rows', 'left to right, then down the page'], C: ['Columns', 'down the page, then across'],
+                    M: ['My own order', 'click the fields in turn'], S: ["The document's tags", 'the order the file\'s hidden structure gives'] };
+function tabMode(fields = S.items.filter(isField)) { return fields.find((f) => f.tabs)?.tabs || 'R'; }
+function setTabMode(m) { for (const f of S.items) if (isField(f)) f.tabs = m; }
+// rows (or columns): take the topmost field left, then every field whose middle is level with it, left to right
+function bandOrder(fs, cols) {
+  const lo = (f) => (cols ? f.x : f.y), sz = (f) => (cols ? f.w : f.h), along = (f) => (cols ? f.y : f.x);
+  const left = fs.slice().sort((a, b) => lo(a) - lo(b) || along(a) - along(b)), out = [];
+  while (left.length) {
+    const a = left[0], band = left.filter((f) => f === a || (lo(f) + sz(f) / 2 >= lo(a) && lo(f) + sz(f) / 2 <= lo(a) + sz(a)));
+    band.sort((p, q) => along(p) - along(q) || lo(p) - lo(q));
+    out.push(...band);
+    for (const f of band) left.splice(left.indexOf(f), 1);
+  }
+  return out;
+}
+function tabOrderOf(page, fields = S.items.filter(isField)) {
+  const fs = fields.filter((f) => f.page === page), m = tabMode(fields);
+  if (m === 'R' || m === 'C') return bandOrder(fs, m === 'C');
+  return fs.sort((a, b) => (a.tab ?? 1e9) - (b.tab ?? 1e9) || a.id - b.id);     // new fields go last
+}
+function tabSigOf(fields) {
+  const m = tabMode(fields);
+  if (m === 'R' || m === 'C') return m;
+  return m + JSON.stringify([...new Set(fields.map((f) => f.page))].sort((a, b) => a - b).map((p) => tabOrderOf(p, fields).map((f) => f.id)));
+}
+function freezeTabs() {                              // the order as it stands becomes "my own order"
+  for (const p of new Set(S.items.filter(isField).map((f) => f.page))) tabOrderOf(p).forEach((f, i) => (f.tab = i));
+  setTabMode('M');
+}
+function setTabView(on) {
+  FORM.tabView = on; FORM.tabNext = null;
+  document.body.classList.toggle('form-tabs', on);
+  $('#fb-tabs')?.classList.toggle('on', on);
+  if (!FORM.on) return;
+  if (on) { setTool('select'); setFieldType(FORM.type); $('#fb-select').classList.remove('on'); S.selected.clear(); }
+  renderAllAnnots(); renderFormPanel(true);
+}
+function tabClick(it) {
+  const p = it.page;
+  if (FORM.tabNext?.page !== p) FORM.tabNext = { page: p, n: 0 };
+  snapshot();
+  if (tabMode() !== 'M') freezeTabs();
+  const order = tabOrderOf(p).filter((f) => f !== it);
+  order.splice(Math.min(FORM.tabNext.n, order.length), 0, it);
+  order.forEach((f, i) => (f.tab = i));
+  const n = ++FORM.tabNext.n;
+  changed(); renderFormPanel(true);
+  status(n >= order.length ? `All ${order.length} fields on page ${p + 1} are in order. Done writes it into the form.`
+                           : `"${it.name}" is number ${n} on page ${p + 1}. Click the field that comes next.`, 6000);
+}
+function renderTabPanel(el) {
+  const m = tabMode(), fields = S.items.filter(isField);
+  const modes = Object.keys(TAB_MODES).filter((k) => k !== 'S' || m === 'S');
+  el.innerHTML = `<h3>Tab order</h3>
+    <p>The order the Tab key moves through the fields when someone fills in the form. Each page has its own order.</p>
+    <div class="fp-tabs">${modes.map((k) => `<label class="fp-chk"><input type="radio" name="fp-tabs" value="${k}"${k === m ? ' checked' : ''}>
+      <span><b>${TAB_MODES[k][0]}</b><small>${TAB_MODES[k][1]}</small></span></label>`).join('')}</div>
+    <p class="fp-hint">${!fields.length ? 'No fields yet.' : m === 'M'
+      ? 'Click the fields one at a time in the order you want. The first click on a page makes that field number 1, the next number 2, and so on. Fields you don\'t click keep their order after them.'
+      : 'The numbers show the order. To choose your own, just start clicking the fields in turn.'}</p>
+    ${FORM.tabNext ? `<div class="fp-acts"><button data-act="tab-again" title="The next click makes a field number 1 again">Start again from 1</button></div>` : ''}
+    <div class="fp-acts"><button data-act="tab-close" title="Esc">Back to the fields</button></div>`;
+}
+$('#form-panel').addEventListener('change', (e) => {
+  if (e.target.name !== 'fp-tabs' || !FORM.on) return;
+  const v = e.target.value;
+  if (v === tabMode()) return;
+  snapshot();
+  if (v === 'M') freezeTabs(); else setTabMode(v);
+  FORM.tabNext = null;
+  changed(); renderFormPanel(true);
+});
 
 /* ---------- the settings panel at the right ---------- */
 function fieldOptions(sel, cur) { return sel.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join(''); }
 function renderFormPanel(force = false) {
   const el = $('#form-panel');
   if (!FORM.on) { el.innerHTML = ''; return; }
+  if (FORM.tabView) {
+    const key = `tabs:${tabMode()}:${FORM.tabNext?.n ?? '-'}:${S.items.filter(isField).length}`;
+    if (force || key !== FORM.panelKey) { FORM.panelKey = key; renderTabPanel(el); }
+    return;
+  }
   const sel = S.items.filter((i) => isField(i) && S.selected.has(i.id));
   const key = sel.map((i) => i.id).join(',');
   if (!force && key === FORM.panelKey) return;
@@ -5870,6 +6013,8 @@ $('#form-panel').addEventListener('keydown', (e) => {
 $('#form-panel').addEventListener('click', (e) => {
   const a = e.target.closest('[data-act]');
   if (!a) return;
+  if (a.dataset.act === 'tab-close') { setTabView(false); return; }
+  if (a.dataset.act === 'tab-again') { FORM.tabNext = null; renderAllAnnots(); renderFormPanel(true); status('Click the field that should be number 1.', 5000); return; }
   if (a.dataset.act === 'del') deleteSelected();
   if (a.dataset.act === 'dup') duplicateFields();
   renderFormPanel(true);
@@ -5886,7 +6031,7 @@ function duplicateFields() {
   const copies = [];
   for (const i of sel) {                   // the copy goes just below (the next row of a table), with the next number in its name
     const c = JSON.parse(JSON.stringify(i));
-    c.id = S.nextId++; delete c.src; c.y += b + 6;
+    c.id = S.nextId++; delete c.src; delete c.wref; c.y += b + 6;
     if (c.ftype !== 'radio') c.name = uniqueName(c.name);
     else if (newGroup.has(i.name)) c.name = newGroup.get(i.name) ?? newGroup.set(i.name, uniqueName(i.name)).get(i.name);
     else { const taken = new Set(fieldsOf(c.name).map((o) => o.opt)); let n = 2; while (taken.has(`${i.opt} ${n}`)) n++; c.opt = `${i.opt} ${n}`; c.value = false; }
@@ -5902,8 +6047,12 @@ function setFieldType(t) {
 }
 $('#form-bar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-ft]');
-  if (b) { if (b.dataset.ft !== FORM.type) FORM.lastRadio = null; setTool('field'); setFieldType(b.dataset.ft); status(`${FIELD_TYPES_UI.find((x) => x[0] === b.dataset.ft)[2]}: click on the page, or drag a box. Esc stops.`, 6000); return; }
-  if (e.target.closest('#fb-select')) { setTool('select'); setFieldType(FORM.type); }
+  if (b) { if (FORM.tabView) setTabView(false); if (b.dataset.ft !== FORM.type) FORM.lastRadio = null; setTool('field'); setFieldType(b.dataset.ft); status(`${FIELD_TYPES_UI.find((x) => x[0] === b.dataset.ft)[2]}: click on the page, or drag a box. Esc stops.`, 6000); return; }
+  if (e.target.closest('#fb-select')) { if (FORM.tabView) setTabView(false); setTool('select'); setFieldType(FORM.type); }
+  if (e.target.closest('#fb-tabs')) {
+    setTabView(!FORM.tabView);
+    if (FORM.tabView) status(S.items.some(isField) ? 'The numbers show the order Tab goes through the fields. Click the fields in turn to change it.' : 'No fields yet: add some first.', 7000);
+  }
   if (e.target.closest('#fb-cancel')) cancelFormMode();
   if (e.target.closest('#fb-done')) applyFormMode();
 });
@@ -5917,6 +6066,7 @@ function formKey(e, typing) {
   if (mod && k === 'd') { e.preventDefault(); duplicateFields(); return true; }
   if (mod && k === 'a') { e.preventDefault(); setTool('select'); setFieldType(FORM.type); S.selected = new Set(S.items.filter(isField).map((i) => i.id)); renderAllAnnots(); renderFormPanel(true); return true; }
   if (mod) return false;
+  if (e.key === 'Escape' && FORM.tabView) { e.preventDefault(); setTabView(false); return true; }
   if (e.key === 'Escape') { e.preventDefault(); if (S.tool === 'field') { setTool('select'); setFieldType(FORM.type); } else { S.selected.clear(); renderAllAnnots(); renderFormPanel(true); } return true; }
   if (e.key === 'Delete' || e.key === 'Backspace' || e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown' || e.key === '?') return false;
   if (e.key.length === 1) { e.preventDefault(); return true; }        // no markup tool letters while preparing a form
@@ -6825,4 +6975,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
