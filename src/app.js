@@ -3076,12 +3076,16 @@ async function buildPdf({ redacted = false } = {}) {
   const hf = S.hf, hfPages = new Set();
   let hfFont = null, hfSet = null;
   if (hf) {
-    for (let i = 0; i < pages.length; i++) if (!redactPages.has(i) && hfPlace(hf, i, pages.length, S.pages[i].w, S.pages[i].h).length) hfPages.add(i);
+    for (let i = 0; i < pages.length; i++) {
+      const L = !redactPages.has(i) && hfLayout(hf, i, pages.length, S.pages[i].w, S.pages[i].h);
+      if (L && (L.texts.length || L.pics.length)) hfPages.add(i);
+    }
     if (hfPages.size) { const f = HF_FONTS[hf.font] || HF_FONTS.sans; hfFont = await doc.embedFont(f[hf.bold ? 1 : 0]); hfSet = new Set(hfFont.getCharacterSet()); }
   }
   for (const i of hfPages) if (!byPage.has(i)) byPage.set(i, []);
   const usedImages = {}, embedded = {};
   for (const it of S.items) if (it.img && S.images[it.img] && !redactPages.has(it.page)) usedImages[it.img] = S.images[it.img];
+  if (hfPages.size) for (const slot of HF_SLOTS) { const p = hfPic(hf, slot); if (p) usedImages[p.img] = S.images[p.img]; }
   for (const [key, url] of Object.entries(usedImages)) embedded[key] = await doc.embedPng(dataUrlBytes(url));
   for (const [pi, list] of byPage) {
     if (redactPages.has(pi) || !pages[pi]) continue;
@@ -3112,7 +3116,7 @@ async function buildPdf({ redacted = false } = {}) {
     };
     const ops = [P.pushGraphicsState(), P.concatTransformationMatrix(...invert(S.pages[pi].transform)),
                  P.setLineCap(P.LineCapStyle.Round), P.setLineJoin(P.LineJoinStyle.Round)];
-    if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet));
+    if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet, ctx.imageName));
     for (const it of list) ops.push(...itemOps(it, ctx));
     ops.push(P.popGraphicsState());
     page.pushOperators(...ops);
@@ -3121,7 +3125,7 @@ async function buildPdf({ redacted = false } = {}) {
   if (!redacted) {
     const info = doc.getInfoDict();
     const keys = Object.keys(usedImages);
-    if (S.items.length && keys.length) {
+    if ((S.items.length || S.hf) && keys.length) {
       const dict = doc.context.obj({});
       for (const k of keys) dict.set(P.PDFName.of(k), doc.context.register(doc.context.stream(dataUrlBytes(usedImages[k]), { Type: 'QuickPDFImage' })));
       doc.catalog.set(P.PDFName.of(META_KEY + 'Images'), doc.context.register(dict));   // not in Info: viewers list Info entries
@@ -3154,7 +3158,7 @@ async function rasterPage(i) {        // page + its annotations as one flat imag
   const g = c.getContext('2d');
   await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${pg.w} ${pg.h}">` +
-              hfSvg(S.hf, i, S.pages.length, pg.w, pg.h) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
+              hfSvg(S.hf, i, S.pages.length, pg.w, pg.h, true) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
   const hls = S.items.filter((it) => it.page === i && it.kind === 'highlight');
   if (hls.length) {
     g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5;
@@ -4052,8 +4056,8 @@ async function restoreDocState(entry, pushTo) {
 const HF_KEY = 'quickpdf.hf.v1', HF_SLOTS = ['hl', 'hc', 'hr', 'fl', 'fc', 'fr'];
 const HF_FONTS = { sans: ['Helvetica', 'Helvetica-Bold', FONT_CSS], serif: ['Times-Roman', 'Times-Bold', STD_CSS.Times], mono: ['Courier', 'Courier-Bold', STD_CSS.Courier] };
 const hfDefaults = () => ({ hl: '', hc: '', hr: '', fl: '', fc: '', fr: 'Page {page} of {pages}', apply: 'all', range: '', start: 1, skipCount: false,
-                            date: todayISO(), dateFmt: 'MMM D, YYYY', font: 'sans', bold: false, size: 9, color: '#000000', margin: 24 });
-function hfLastUsed() { try { const v = JSON.parse(localStorage.getItem(HF_KEY)); if (v) return { ...hfDefaults(), ...v, date: todayISO() }; } catch (e) { /* ignore */ } return hfDefaults(); }
+                            dateMode: 'fixed', date: todayISO(), dateFmt: 'MMM D, YYYY', pics: {}, font: 'sans', bold: false, size: 9, color: '#000000', margin: 24 });
+function hfLastUsed() { try { const v = JSON.parse(localStorage.getItem(HF_KEY)); if (v) return { ...hfUnpack(v), date: todayISO() }; } catch (e) { /* ignore */ } return hfDefaults(); }
 // the text of one slot on page i (0-based), or '' where the header/footer doesn't apply
 function hfPageInfo(hf, i, n) {
   let on = hf.apply === 'all' || (hf.apply === 'skip' && i > 0);
@@ -4062,42 +4066,83 @@ function hfPageInfo(hf, i, n) {
   const skipped = hf.apply === 'skip' && hf.skipCount, start = Math.max(0, Math.round(+hf.start || 1));
   return { num: start + i - (skipped ? 1 : 0), total: start + (n - (skipped ? 1 : 0)) - 1 };
 }
+// 'today' is worked out each time the page is drawn, saved or printed; 'fixed' (and files from before the choice) keep hf.date
+const hfDateISO = (hf) => (hf.dateMode === 'today' ? todayISO() : hf.date || todayISO());
 function hfText(hf, slot, info) {
   const t = hf[slot] || '';
   if (!t.trim()) return '';
-  const date = fmtDate(hf.dateFmt || 'MMM D, YYYY', new Date((hf.date || todayISO()) + 'T12:00:00'));
+  const date = fmtDate(hf.dateFmt || 'MMM D, YYYY', new Date(hfDateISO(hf) + 'T12:00:00'));
   return t.replace(/\{page\}/gi, info.num).replace(/\{pages\}/gi, info.total).replace(/\{date\}/gi, date)
           .replace(/\{file\}/gi, (S.fileName || '').replace(/\.pdf$/i, ''));
 }
-// [text, x, baseline y, anchor] for each slot used on page i, in the page's (as shown) coordinates
-function hfPlace(hf, i, n, W, H) {
-  const info = hfPageInfo(hf, i, n);
-  if (!info) return [];
-  const m = clamp(+hf.margin || 24, 4, 144), s = clamp(+hf.size || 9, 4, 72), out = [];
+// Text widths in the standard PDF fonts (the same numbers on screen and when saving), for centring text beside a picture
+const HF_GAP = 5, hfEmbedders = {};
+function hfTextWidth(hf, t, s) {
+  const face = (HF_FONTS[hf.font] || HF_FONTS.sans)[hf.bold ? 1 : 0];
+  try { return (hfEmbedders[face] ||= PDFLib.StandardFontEmbedder.for(face)).widthOfTextAtSize(t, s); } catch (e) { return t.length * s * 0.55; }
+}
+const hfPic = (hf, slot) => { const p = hf.pics && hf.pics[slot]; return p && S.images[p.img] ? p : null; };
+const hfPicH = (p) => clamp(+p.h || 30, 6, 216);
+// What goes where on page i, in the page's (as shown) coordinates: texts are [text, x, baseline y, anchor],
+// pictures {img, x, y, w, h}. A picture sits at the edge of its box with the box's text beside it, centred on it.
+function hfLayout(hf, i, n, W, H) {
+  const out = { texts: [], pics: [] }, info = hf && hfPageInfo(hf, i, n);
+  if (!info) return out;
+  const m = clamp(+hf.margin || 24, 4, 144), s = clamp(+hf.size || 9, 4, 72);
+  // a band with pictures is as tall as its tallest one; everything in the band is centred on that height
+  const band = { h: 0, f: 0 };
+  for (const slot of HF_SLOTS) { const p = hfPic(hf, slot); if (p) band[slot[0]] = Math.max(band[slot[0]], hfPicH(p)); }
   for (const slot of HF_SLOTS) {
-    const text = hfText(hf, slot, info);
-    if (!text) continue;
-    const y = slot[0] === 'h' ? m + s * 0.75 : H - m, a = slot[1];
-    out.push([text, a === 'l' ? m : a === 'c' ? W / 2 : W - m, y, a]);
+    const text = hfText(hf, slot, info), p = hfPic(hf, slot), a = slot[1], top = slot[0] === 'h', bh = band[slot[0]];
+    const mid = top ? m + bh / 2 : H - m - bh / 2, base = bh ? mid + s * 0.35 : top ? m + s * 0.75 : H - m;
+    if (!p) {
+      if (text) out.texts.push([text, a === 'l' ? m : a === 'c' ? W / 2 : W - m, base, a]);
+      continue;
+    }
+    const ph = hfPicH(p), pw = ph * (p.ar || 1), y = mid - ph / 2;
+    const gap = text ? HF_GAP : 0, tw = text ? hfTextWidth(hf, text, s) : 0;
+    let x;
+    if (a === 'l') { x = m; if (text) out.texts.push([text, x + pw + gap, base, 'l']); }
+    else if (a === 'r') { x = W - m - pw; if (text) out.texts.push([text, x - gap, base, 'r']); }
+    else { x = W / 2 - (pw + gap + tw) / 2; if (text) out.texts.push([text, x + pw + gap, base, 'l']); }
+    out.pics.push({ img: p.img, x, y, w: pw, h: ph });
   }
   return out;
 }
-function hfSvg(hf, i, n, W, H) {
+// inline: the pictures as data (for drawing into an image), otherwise the page's cached picture links
+function hfSvg(hf, i, n, W, H, inline) {
   if (!hf) return '';
-  const f = HF_FONTS[hf.font] || HF_FONTS.sans, s = clamp(+hf.size || 9, 4, 72);
-  return hfPlace(hf, i, n, W, H).map(([t, x, y, a]) =>
+  const f = HF_FONTS[hf.font] || HF_FONTS.sans, s = clamp(+hf.size || 9, 4, 72), L = hfLayout(hf, i, n, W, H);
+  return L.pics.map((p) => `<image href="${inline ? S.images[p.img] : imgHref(p.img)}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" preserveAspectRatio="none"/>`).join('') +
+    L.texts.map(([t, x, y, a]) =>
     `<text x="${x}" y="${y}" text-anchor="${a === 'l' ? 'start' : a === 'c' ? 'middle' : 'end'}" font-family="${esc(f[2])}" font-size="${s}"` +
     `${hf.bold ? ' font-weight="bold"' : ''} fill="${esc(hf.color || '#000')}" xml:space="preserve">${esc(t)}</text>`).join('');
 }
 // PDF drawing operators for page i (inside the same flipped space the annotations use)
-function hfOps(hf, i, n, W, H, font, fname, charset) {
-  const P = PDFLib, s = clamp(+hf.size || 9, 4, 72), [r, g, b] = hexRgb(hf.color || '#000000'), ops = [];
-  for (const [t, x, y, a] of hfPlace(hf, i, n, W, H)) {
+function hfOps(hf, i, n, W, H, font, fname, charset, imageName) {
+  const P = PDFLib, s = clamp(+hf.size || 9, 4, 72), [r, g, b] = hexRgb(hf.color || '#000000'), ops = [], L = hfLayout(hf, i, n, W, H);
+  for (const p of L.pics) ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(p.w, 0, 0, -p.h, p.x, p.y + p.h), P.drawObject(imageName(p.img)), P.popGraphicsState());
+  for (const [t, x, y, a] of L.texts) {
     const safe = [...t].map((ch) => (charset.has(ch.codePointAt(0)) ? ch : '?')).join(''), w = font.widthOfTextAtSize(safe, s);
     const x0 = a === 'l' ? x : a === 'c' ? x - w / 2 : x - w;
     ops.push(P.setFillingRgbColor(r, g, b), P.beginText(), P.setFontAndSize(fname, s), P.setTextMatrix(1, 0, 0, -1, x0, y), P.showText(font.encodeText(safe)), P.endText());
   }
   return ops;
+}
+// Settings with their pictures' data, for keeping in this browser (last used, presets), and back
+function hfPack(hf) {
+  const picData = {};
+  for (const slot of HF_SLOTS) { const p = hfPic(hf, slot); if (p) picData[p.img] = S.images[p.img]; }
+  return { ...hf, picData };
+}
+function hfUnpack(v) {
+  const hf = { ...hfDefaults(), ...v, pics: { ...(v.pics || {}) } };
+  for (const [k, url] of Object.entries(v.picData || {})) if (url) S.images[k] = url;
+  delete hf.picData;
+  return hf;
+}
+function hfStore(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
 }
 
 // ---- the Header & footer window ----
@@ -4105,30 +4150,115 @@ let hfEdit = null, hfFocus = 'fr', hfPrevPage = 0;
 function openHeaderFooter() {
   if (!S.pdf) { status('Open a PDF first.', 3000); return; }
   if (S.editor) commitEditor();
-  hfEdit = S.hf ? { ...S.hf } : hfLastUsed();
+  hfEdit = S.hf ? { ...S.hf, pics: { ...(S.hf.pics || {}) } } : hfLastUsed();
   hfPrevPage = Math.min(currentPage(), S.pages.length - 1);
-  for (const k of HF_SLOTS) $('#hf-' + k).value = hfEdit[k] || '';
-  $('#hf-apply').value = hfEdit.apply; $('#hf-range').value = hfEdit.range || '';
-  $('#hf-start').value = hfEdit.start; $('#hf-skipcount').checked = !!hfEdit.skipCount;
-  $('#hf-date').value = hfEdit.date || todayISO();
-  $('#hf-datefmt').innerHTML = DATE_FMTS.map((f) => `<option value="${f}">${esc(fmtDate(f, new Date((hfEdit.date || todayISO()) + 'T12:00:00')))}</option>`).join('');
-  $('#hf-datefmt').value = hfEdit.dateFmt;
-  $('#hf-font').value = hfEdit.font; $('#hf-bold').checked = !!hfEdit.bold;
-  $('#hf-size').value = hfEdit.size; $('#hf-color').value = hfEdit.color; $('#hf-margin').value = hfEdit.margin;
+  $('#dlg-hf').classList.remove('pv-big'); $('#hf-preview').dataset.key = '';
+  hfFill();
   $('#hf-remove').style.display = S.hf ? '' : 'none';
   hfFocus = 'fr';
+  hfPresetList('');
   $('#dlg-hf').showModal();
   hfRead();
   $('#hf-' + (HF_SLOTS.find((k) => hfEdit[k]) || 'fr')).focus();
 }
+// put hfEdit into the window's boxes
+function hfFill() {
+  for (const k of HF_SLOTS) $('#hf-' + k).value = hfEdit[k] || '';
+  $('#hf-apply').value = hfEdit.apply; $('#hf-range').value = hfEdit.range || '';
+  $('#hf-start').value = hfEdit.start; $('#hf-skipcount').checked = !!hfEdit.skipCount;
+  $('#hf-date').value = hfEdit.date || todayISO();
+  $(hfEdit.dateMode === 'today' ? '#hf-dm-today' : '#hf-dm-fixed').checked = true;
+  hfDateOptions(hfEdit.dateFmt);
+  $('#hf-font').value = hfEdit.font; $('#hf-bold').checked = !!hfEdit.bold;
+  $('#hf-size').value = hfEdit.size; $('#hf-color').value = hfEdit.color; $('#hf-margin').value = hfEdit.margin;
+  hfPicList();
+}
+// ---- pictures (company logos and the like), one per box ----
+const HF_SLOT_NAMES = { hl: 'Header left', hc: 'Header centre', hr: 'Header right', fl: 'Footer left', fc: 'Footer centre', fr: 'Footer right' };
+const ptLen = (pt) => `${(pt / 72).toFixed(2)}″ · ${Math.round(pt / 72 * 25.4)} mm`;
+function hfPicList() {
+  const used = HF_SLOTS.filter((k) => hfPic(hfEdit, k));
+  $('#hf-pics').innerHTML = used.map((k) => {
+    const p = hfEdit.pics[k];
+    return `<div class="hf-pic" data-slot="${k}"><img src="${imgHref(p.img)}" alt=""><b>${HF_SLOT_NAMES[k]}</b>` +
+      `<label>Height <input type="range" min="8" max="144" step="1" value="${hfPicH(p)}" data-h></label><span class="hint" data-hv>${ptLen(hfPicH(p))}</span>` +
+      `<button type="button" data-del title="Take this picture out">✕</button></div>`;
+  }).join('');
+  for (const k of HF_SLOTS) $('#hf-' + k).placeholder = (hfPic(hfEdit, k) ? 'Text beside the picture' : { l: 'Left', c: 'Centre', r: 'Right' }[k[1]]);
+  $('#hf-' + 'hl').closest('form').classList.toggle('has-pics', used.length > 0);
+}
+// a picture file → a PNG no bigger than 1000px (keeps transparency); SVG logos work too
+async function hfLoadPicture(file) {
+  if (!file || !/^image\//.test(file.type)) { alert('Please choose a picture file (PNG, JPG or SVG).'); return null; }
+  const url = URL.createObjectURL(file), im = new Image();
+  try { im.src = url; await im.decode(); } catch (e) { URL.revokeObjectURL(url); alert('Could not read that picture. Try saving it as a PNG or JPG first.'); return null; }
+  const w0 = im.naturalWidth || 300, h0 = im.naturalHeight || 150, k = Math.min(1, 1000 / Math.max(w0, h0)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(url);
+  const key = newImgKey();
+  S.images[key] = c.toDataURL('image/png');
+  return { img: key, ar: c.width / c.height };
+}
+async function hfAddPicture(file) {
+  const slot = hfFocus, pic = await hfLoadPicture(file);
+  if (!pic) return;
+  const old = hfEdit.pics[slot];
+  hfEdit.pics = { ...hfEdit.pics, [slot]: { ...pic, h: old ? hfPicH(old) : 30 } };
+  hfPicList(); hfRead();
+  status(`Picture added to ${HF_SLOT_NAMES[slot].toLowerCase()}. Text typed in that box goes beside it.`, 5000);
+}
+// ---- presets: whole setups kept in this browser, pictures included ----
+const HF_PRESETS_KEY = 'quickpdf.hfPresets.v1';
+const hfPresets = () => loadJson(HF_PRESETS_KEY, {}) || {};
+function hfPresetList(sel) {
+  const names = Object.keys(hfPresets()).sort((a, b) => a.localeCompare(b));
+  $('#hf-preset').innerHTML = `<option value="">${names.length ? 'Choose a preset…' : 'No presets saved yet'}</option>` +
+    names.map((n) => `<option>${esc(n)}</option>`).join('');
+  $('#hf-preset').value = sel || '';
+  $('#hf-preset').disabled = !names.length;
+  $('#hf-preset-del').disabled = !$('#hf-preset').value;
+}
+function hfPresetSave() {
+  hfRead();
+  const cur = $('#hf-preset').value, name = (prompt('Name for this preset (for example "QC report" or "Drawings"):', cur) || '').trim();
+  if (!name) return;
+  const all = hfPresets();
+  if (all[name] && name !== cur && !confirm(`Replace the preset "${name}"?`)) return;
+  const { date, ...keep } = hfEdit;                  // the date is today's when the preset is used, unless it is fixed
+  all[name] = hfPack(keep.dateMode === 'fixed' ? hfEdit : keep);
+  if (!hfStore(HF_PRESETS_KEY, all)) { alert('Could not save the preset: this browser\'s storage for QuickPDF is full. Try a smaller picture, or delete an old preset.'); return; }
+  hfPresetList(name);
+  status(`Preset "${name}" saved. Choose it from Preset in any document.`, 5000);
+}
+function hfPresetUse(name) {
+  const v = hfPresets()[name];
+  if (!v) return;
+  hfEdit = { ...hfUnpack(v), ...(v.date ? {} : { date: todayISO() }) };
+  hfFill(); hfRead();
+  $('#hf-preset-del').disabled = false;
+}
+function hfPresetDelete() {
+  const name = $('#hf-preset').value;
+  if (!name || !confirm(`Delete the preset "${name}"?`)) return;
+  const all = hfPresets(); delete all[name]; hfStore(HF_PRESETS_KEY, all);
+  hfPresetList('');
+}
+// the format list shows the chosen date (or today) written each way
+function hfDateOptions(keep) {
+  const iso = $('#hf-dm-today').checked ? todayISO() : $('#hf-date').value || todayISO();
+  $('#hf-datefmt').innerHTML = DATE_FMTS.map((f) => `<option value="${f}">${esc(fmtDate(f, new Date(iso + 'T12:00:00')))}</option>`).join('');
+  $('#hf-datefmt').value = keep;
+}
 function hfRead() {
   for (const k of HF_SLOTS) hfEdit[k] = $('#hf-' + k).value;
   Object.assign(hfEdit, { apply: $('#hf-apply').value, range: $('#hf-range').value.trim(), start: Math.max(0, Math.round(+$('#hf-start').value || 1)),
-    skipCount: $('#hf-skipcount').checked, date: $('#hf-date').value || todayISO(), dateFmt: $('#hf-datefmt').value, font: $('#hf-font').value,
+    skipCount: $('#hf-skipcount').checked, dateMode: $('#hf-dm-today').checked ? 'today' : 'fixed', date: $('#hf-date').value || todayISO(), dateFmt: $('#hf-datefmt').value, font: $('#hf-font').value,
     bold: $('#hf-bold').checked, size: clamp(+$('#hf-size').value || 9, 4, 72), color: $('#hf-color').value, margin: clamp(+$('#hf-margin').value || 24, 4, 144) });
   $('#hf-range').style.display = hfEdit.apply === 'list' ? '' : 'none';
   $('#hf-skiprow').style.display = hfEdit.apply === 'skip' ? '' : 'none';
-  $('#hf-margin-val').textContent = `${(hfEdit.margin / 72).toFixed(2)}″ · ${Math.round(hfEdit.margin / 72 * 25.4)} mm`;
+  $('#hf-date').disabled = hfEdit.dateMode === 'today';
+  $('#hf-margin-val').textContent = ptLen(hfEdit.margin);
   let err = '';
   if (hfEdit.apply === 'list') { const r = parsePages(hfEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
   $('#hf-err').textContent = err;
@@ -4138,28 +4268,77 @@ function hfRead() {
 async function hfPreview() {
   const pg = S.pages[hfPrevPage], box = $('#hf-preview');
   if (!pg) return;
-  const n = S.pages.length, wpx = 300, hpx = Math.round(wpx * pg.h / pg.w), dpr = window.devicePixelRatio || 1;
-  $('#hf-pv-label').textContent = `Page ${hfPrevPage + 1} of ${n}`;
+  const n = S.pages.length, big = $('#dlg-hf').classList.contains('pv-big'), dpr = window.devicePixelRatio || 1;
+  const info = hfPageInfo(hfEdit, hfPrevPage, n), m = clamp(+hfEdit.margin || 24, 4, 144), sz = clamp(+hfEdit.size || 9, 4, 72);
+  // the document's own page count, and under it how this page is numbered when that differs
+  const note = !info ? 'No header or footer on this page' : HF_SLOTS.some((k) => /\{page\}/i.test(hfEdit[k] || '')) && info.num !== hfPrevPage + 1 ? `Numbered as page ${info.num}` : '';
+  $('#hf-pv-label').innerHTML = `Document page ${hfPrevPage + 1} of ${n}<small>${esc(note)}</small>`;
   $('#hf-pv-prev').disabled = hfPrevPage <= 0; $('#hf-pv-next').disabled = hfPrevPage >= n - 1;
-  let c = box.querySelector('canvas');
-  if (!c || c.dataset.page !== String(hfPrevPage)) {
-    c = document.createElement('canvas'); c.dataset.page = hfPrevPage;
-    const vp = pg.proxy.getViewport({ scale: (wpx * dpr) / pg.w });
+  $('#hf-pv-big').textContent = big ? '← Back to the settings' : '🔍 Enlarge preview';
+  box.title = big ? 'Click to go back to the settings' : 'Click to enlarge';
+  const overlay = (y0, y1) => S.items.filter((it) => it.page === hfPrevPage).map((it) => itemSvg(it, 1, true)).join('') +
+    `<g stroke="#1e88e5" stroke-dasharray="3 3" stroke-width="${big ? 0.5 : 0.8}" opacity=".55">` +
+    [m, pg.h - m].filter((y) => y >= y0 && y <= y1).map((y) => `<line x1="0" x2="${pg.w}" y1="${y}" y2="${y}"/>`).join('') + '</g>' +
+    hfSvg(hfEdit, hfPrevPage, n, pg.w, pg.h);
+  if (big) {
+    // close-ups of the top and bottom of the page, as wide as the window allows, so small text can be read
+    const dlg = $('#dlg-hf'), cs = getComputedStyle(dlg), inner = dlg.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const picH = Math.max(0, ...HF_SLOTS.map((k) => hfPic(hfEdit, k)).filter(Boolean).map(hfPicH));
+    const wpx = Math.round(clamp(inner - 4, 260, 900)), sc = wpx / pg.w, band = Math.min(pg.h / 2, m + Math.max(sz, picH) + 36);
+    const key = `big/${hfPrevPage}/${wpx}/${Math.round(band)}`;
+    if (box.dataset.key !== key) {
+      box.dataset.key = key; box.style.width = wpx + 'px'; box.style.height = '';
+      const bh = Math.round(band * sc);
+      box.innerHTML = ['Top of the page', 'Bottom of the page'].map((t, k) =>
+        `<div class="hf-cap">${t}</div><div class="hf-band" style="height:${bh}px"><canvas width="${Math.round(wpx * dpr)}" height="${Math.round(bh * dpr)}"></canvas>` +
+        `<svg viewBox="0 ${k ? pg.h - band : 0} ${pg.w} ${band}" preserveAspectRatio="none"></svg></div>`).join('');
+      const full = document.createElement('canvas'), vp = pg.proxy.getViewport({ scale: sc * dpr });
+      full.width = Math.floor(vp.width); full.height = Math.floor(vp.height);
+      try { await pg.proxy.render({ canvasContext: full.getContext('2d'), viewport: vp }).promise; } catch (e) { /* ignore */ }
+      if (box.dataset.key !== key) return;                                    // the page changed while drawing
+      box.querySelectorAll('.hf-band canvas').forEach((c, k) => {
+        const g = c.getContext('2d'), y = k ? full.height - c.height : 0;
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(full, 0, y, full.width, c.height, 0, 0, c.width, c.height);
+      });
+    }
+    box.querySelectorAll('.hf-band svg').forEach((svg, k) => (svg.innerHTML = k ? overlay(pg.h - band, pg.h) : overlay(0, band)));
+    hfOverlapCheck(pg);
+    return;
+  }
+  const wpx = 300, hpx = Math.round(wpx * pg.h / pg.w), key = `small/${hfPrevPage}`;
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const c = document.createElement('canvas'), vp = pg.proxy.getViewport({ scale: (wpx * dpr) / pg.w });
     c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
     box.style.width = wpx + 'px'; box.style.height = hpx + 'px';
     box.innerHTML = ''; box.appendChild(c);
     box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${pg.w} ${pg.h}" preserveAspectRatio="none"></svg>`);
     try { await pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; } catch (e) { /* ignore */ }
   }
-  const m = clamp(+hfEdit.margin || 24, 4, 144);
-  box.querySelector('svg').innerHTML = S.items.filter((it) => it.page === hfPrevPage).map((it) => itemSvg(it, 1, true)).join('') +
-    `<g stroke="#1e88e5" stroke-dasharray="3 3" stroke-width="0.8" opacity=".55"><line x1="0" x2="${pg.w}" y1="${m}" y2="${m}"/><line x1="0" x2="${pg.w}" y1="${pg.h - m}" y2="${pg.h - m}"/></g>` +
-    hfSvg(hfEdit, hfPrevPage, n, pg.w, pg.h);
+  const svg = box.querySelector('svg');
+  if (svg) svg.innerHTML = overlay(0, pg.h);
+  hfOverlapCheck(pg);
+}
+// Warn when, on the page being previewed, the header or footer lands on the document's own text
+async function hfOverlapCheck(pg) {
+  const i = hfPrevPage, runs = await pageRuns(pg).catch(() => []);
+  if (i !== hfPrevPage || !hfEdit) return;
+  const s = clamp(+hfEdit.size || 9, 4, 72), L = hfLayout(hfEdit, i, S.pages.length, pg.w, pg.h);
+  const boxes = L.pics.map((p) => [p.x, p.y, p.x + p.w, p.y + p.h]).concat(L.texts.map(([t, x, y, a]) => {
+    const w = hfTextWidth(hfEdit, t, s), x0 = a === 'l' ? x : a === 'c' ? x - w / 2 : x - w;
+    return [x0, y - s * 0.75, x0 + w, y + s * 0.2];
+  }));
+  const hit = runs.some((r) => { const r0 = [r.x, r.base - r.size * 0.75, r.x + r.w, r.base + r.size * 0.15];
+    return boxes.some((b) => b[0] < r0[2] - 1 && r0[0] < b[2] - 1 && b[1] < r0[3] - 1 && r0[1] < b[3] - 1); });
+  const tall = L.pics.some((p) => p.h > 72 * 1.25);
+  $('#hf-warn').textContent = hit ? '⚠ On this page the header or footer runs into the document\'s own text. Move it nearer the edge, make it smaller, or check it\'s what you want.'
+    : tall ? '⚠ A picture reaches well into the page. Check the other pages don\'t have content there.' : '';
 }
 function hfApply(next) {
   if (next) {
-    if (!HF_SLOTS.some((k) => next[k].trim())) { next = null; }
-    else { try { localStorage.setItem(HF_KEY, JSON.stringify(next)); } catch (e) { /* ignore */ } }
+    next.pics = Object.fromEntries(HF_SLOTS.filter((k) => hfPic(next, k)).map((k) => [k, next.pics[k]]));
+    if (!HF_SLOTS.some((k) => next[k].trim() || next.pics[k])) next = null;
+    else if (!hfStore(HF_KEY, hfPack(next))) hfStore(HF_KEY, { ...next, pics: {} });     // too big to remember with its pictures
   }
   S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.redo = [];
   S.hf = next;
@@ -4180,11 +4359,38 @@ function wireHeaderFooter() {
     inp.focus(); inp.setSelectionRange(a + tok.length, a + tok.length);
     hfRead();
   };
-  $('#hf-date').addEventListener('change', () => {
-    const v = $('#hf-datefmt').value;
-    $('#hf-datefmt').innerHTML = DATE_FMTS.map((f) => `<option value="${f}">${esc(fmtDate(f, new Date(($('#hf-date').value || todayISO()) + 'T12:00:00')))}</option>`).join('');
-    $('#hf-datefmt').value = v; hfRead();
+  for (const id of ['#hf-date', '#hf-dm-fixed', '#hf-dm-today']) $(id).addEventListener('change', () => { hfDateOptions($('#hf-datefmt').value); hfRead(); });
+  const pvBig = (on) => { $('#dlg-hf').classList.toggle('pv-big', on); hfPreview(); };
+  $('#hf-preview').onclick = () => pvBig(!$('#dlg-hf').classList.contains('pv-big'));
+  $('#hf-pv-big').onclick = () => pvBig(!$('#dlg-hf').classList.contains('pv-big'));
+  // Esc in the enlarged preview goes back to the settings rather than closing the window
+  $('#dlg-hf').addEventListener('cancel', (e) => { if ($('#dlg-hf').classList.contains('pv-big')) { e.preventDefault(); pvBig(false); } });
+  $('#hf-pic-add').onclick = () => $('#hf-pic-file').click();
+  $('#hf-pic-file').onchange = (e) => { hfAddPicture(e.target.files[0]); e.target.value = ''; };
+  $('#dlg-hf').addEventListener('paste', (e) => {
+    const file = [...(e.clipboardData?.files || [])].find((f) => /^image\//.test(f.type));
+    if (file) { e.preventDefault(); hfAddPicture(file); }
   });
+  $('#hf-pics').addEventListener('input', (e) => {
+    const row = e.target.closest('.hf-pic');
+    if (!row || !e.target.matches('[data-h]')) return;
+    e.stopPropagation();
+    const k = row.dataset.slot;
+    hfEdit.pics = { ...hfEdit.pics, [k]: { ...hfEdit.pics[k], h: +e.target.value } };
+    row.querySelector('[data-hv]').textContent = ptLen(+e.target.value);
+    $('#hf-preview').dataset.key = $('#dlg-hf').classList.contains('pv-big') ? '' : $('#hf-preview').dataset.key;
+    hfPreview();
+  });
+  $('#hf-pics').addEventListener('change', (e) => { if (e.target.matches('[data-h]')) e.stopPropagation(); });
+  $('#hf-pics').addEventListener('click', (e) => {
+    const row = e.target.closest('.hf-pic');
+    if (!row || !e.target.closest('[data-del]')) return;
+    const { [row.dataset.slot]: gone, ...rest } = hfEdit.pics;
+    hfEdit.pics = rest; hfPicList(); hfRead();
+  });
+  $('#hf-preset').onchange = () => { if ($('#hf-preset').value) hfPresetUse($('#hf-preset').value); else $('#hf-preset-del').disabled = true; };
+  $('#hf-preset-save').onclick = hfPresetSave;
+  $('#hf-preset-del').onclick = hfPresetDelete;
   $('#hf-pv-prev').onclick = () => { hfPrevPage = Math.max(0, hfPrevPage - 1); hfPreview(); };
   $('#hf-pv-next').onclick = () => { hfPrevPage = Math.min(S.pages.length - 1, hfPrevPage + 1); hfPreview(); };
   $('#hf-cancel').onclick = () => $('#dlg-hf').close();

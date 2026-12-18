@@ -418,6 +418,29 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #hf-preview canvas, #hf-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 #dlg-hf .hf-pvnav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12.5px; }
 #dlg-hf .hf-side .hint { font-size: 11.5px; }
+#hf-preview { cursor: zoom-in; }
+#dlg-hf.pv-big .hf-opts, #dlg-hf.pv-big .hf-pvhint { display: none; }
+#dlg-hf.pv-big #hf-warn { text-align: center; }
+#dlg-hf.pv-big .hf-side { width: auto; margin: 0 auto; }
+#dlg-hf.pv-big #hf-preview { cursor: zoom-out; margin: 0 auto; background: none; box-shadow: none; border: 0; }
+#hf-preview .hf-cap { font-size: 12px; font-weight: 600; color: #5a6270; margin: 4px 0 5px; }
+#hf-preview .hf-cap:not(:first-child) { margin-top: 16px; }
+#hf-preview .hf-band { position: relative; background: #fff; box-shadow: 0 1px 6px #0003; border: 1px solid #d5dae2; }
+#dlg-hf .hf-pvnav #hf-pv-label { min-width: 170px; text-align: center; line-height: 1.3; }
+#hf-pv-label small { display: block; color: #6a717c; font-size: 11.5px; min-height: 15px; }
+#dlg-hf .hf-preset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; padding-bottom: 10px; border-bottom: 1px solid #e3e7ee; margin-bottom: 4px; }
+#dlg-hf .hf-preset > span { font-weight: 600; } #hf-preset { min-width: 170px; }
+#hf-pics { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 2px; }
+#hf-pics:empty { display: none; }
+#dlg-hf .hf-pic { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; background: #f4f6f9; border: 1px solid #e1e5eb; border-radius: 8px; padding: 5px 8px; }
+#dlg-hf .hf-pic img { height: 28px; max-width: 90px; object-fit: contain; background: #fff; border: 1px solid #e1e5eb; border-radius: 4px; padding: 2px; }
+#dlg-hf .hf-pic label { display: flex; align-items: center; gap: 6px; } #dlg-hf .hf-pic input[type=range] { width: 130px; }
+#dlg-hf .hf-pic .hint { color: #6a717c; font-size: 12px; } #dlg-hf .hf-pic button { margin-left: auto; padding: 2px 9px; }
+#hf-warn { color: #a15c00; font-size: 12px; line-height: 1.35; margin-top: 6px; }
+#hf-warn:empty { display: none; }
+#dlg-hf .hf-dates { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+#dlg-hf .hf-dates label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#dlg-hf .hf-dates .hint { color: #6a717c; font-size: 12px; }
 #dlg-hf .danger-btn { color: #c62828; }
 #dlg-settings .set-sec { padding: 12px 0; border-top: 1px solid #e3e7ee; }
 #dlg-settings .set-sec:first-of-type { border-top: 0; padding-top: 2px; }
@@ -639,28 +662,39 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <dialog id="dlg-hf">
   <h2>Header &amp; footer</h2>
   <form id="hf-form" onsubmit="return false"><div class="hf-body"><div class="hf-opts">
+    <div class="hf-preset"><span>Preset</span><select id="hf-preset"></select>
+      <button type="button" id="hf-preset-save" title="Keep this whole setup, pictures included, to use on other documents">Save as preset…</button>
+      <button type="button" id="hf-preset-del">Delete</button></div>
     <div class="hf-h">Header</div>
     <div class="hf-row3"><input id="hf-hl" placeholder="Left"><input id="hf-hc" placeholder="Centre"><input id="hf-hr" placeholder="Right"></div>
     <div class="hf-h">Footer</div>
     <div class="hf-row3"><input id="hf-fl" placeholder="Left"><input id="hf-fc" placeholder="Centre"><input id="hf-fr" placeholder="Right"></div>
     <div id="hf-tokens"><span>Add to the box you're typing in:</span>
       <button type="button" data-tok="{page}" title="This page's number">Page #</button><button type="button" data-tok="{pages}" title="The number of the last page">Total pages</button>
-      <button type="button" data-tok="{date}" title="The date set below">Date</button><button type="button" data-tok="{file}" title="The file's name">File name</button></div>
+      <button type="button" data-tok="{date}" title="The date set below">Date</button><button type="button" data-tok="{file}" title="The file's name">File name</button>
+      <button type="button" id="hf-pic-add" title="Put a picture, such as a company logo, in the box you're typing in (or paste one with Ctrl+V)">🖼 Picture…</button>
+      <input type="file" id="hf-pic-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden></div>
+    <div id="hf-pics"></div>
     <div class="hf-grid">
       <span>Pages</span><div class="hf-inline"><select id="hf-apply"><option value="all">All pages</option><option value="skip">All except the first (title page)</option><option value="list">These pages…</option></select>
         <input id="hf-range" placeholder="e.g. 2-5, 8"></div>
       <span>Numbering</span><div class="hf-inline">Start at <input type="number" id="hf-start" min="0" max="99999" step="1">
-        <label id="hf-skiprow"><input type="checkbox" id="hf-skipcount"> Don't count the first page (page 2 is numbered first)</label></div>
-      <span>Date</span><div class="hf-inline"><input type="date" id="hf-date"><select id="hf-datefmt"></select></div>
+        <label id="hf-skiprow"><input type="checkbox" id="hf-skipcount"> Exclude title page from numbering (page 2 becomes page 1)</label></div>
+      <span>Date</span><div class="hf-dates">
+        <label><input type="radio" name="hf-datemode" value="fixed" id="hf-dm-fixed"> Fixed date <input type="date" id="hf-date"> <span class="hint">never changes</span></label>
+        <label><input type="radio" name="hf-datemode" value="today" id="hf-dm-today"> Today's date <span class="hint">updates each time you save or print</span></label>
+        <div class="hf-inline">Written as <select id="hf-datefmt"></select></div></div>
       <span>Text</span><div class="hf-inline"><select id="hf-font"><option value="sans">Helvetica / Arial</option><option value="serif">Times</option><option value="mono">Courier</option></select>
         <input type="number" id="hf-size" min="4" max="72" step="0.5" title="Size in points"><label><input type="checkbox" id="hf-bold"> Bold</label><input type="color" id="hf-color" title="Colour"></div>
       <span>From the edge</span><div class="hf-inline"><input type="range" id="hf-margin" min="8" max="72" step="1"><span id="hf-margin-val" class="hint"></span></div>
     </div>
     <div id="hf-err"></div>
   </div><div class="hf-side">
-    <div id="hf-preview"></div>
-    <div class="hf-pvnav"><button type="button" id="hf-pv-prev">◀</button><span id="hf-pv-label"></span><button type="button" id="hf-pv-next">▶</button></div>
-    <p class="hint">The dashed lines show the distance from the edge. Numbers update by themselves when pages are moved, added or removed.</p>
+    <div id="hf-preview" title="Click to enlarge"></div>
+    <div class="hf-pvnav"><button type="button" id="hf-pv-prev" title="Previous page">◀</button><span id="hf-pv-label"></span><button type="button" id="hf-pv-next" title="Next page">▶</button></div>
+    <div id="hf-warn"></div>
+    <div class="hf-pvnav"><button type="button" id="hf-pv-big">🔍 Enlarge preview</button></div>
+    <p class="hint hf-pvhint">The dashed lines show the distance from the edge. Numbers update by themselves when pages are moved, added or removed.</p>
   </div></div></form>
   <div class="row"><button id="hf-remove" class="danger-btn">Remove header &amp; footer</button><span class="grow"></span><button id="hf-cancel">Cancel</button><button class="primary" id="hf-ok">Apply</button></div>
 </dialog>
@@ -711,7 +745,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Pages</td><td>Pages (top left) shows every page: drag to put them in order (Ctrl/Shift-click to move several), + Blank page, + Pages from PDF (or drag PDFs in from Explorer), Turn left / right ([ ]), Duplicate, Remove (Del). Annotations turn with their page. Done applies it, Ctrl+Z undoes it</td></tr>
-    <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text at the left, centre or right of the top and bottom of every page, with page numbers ({page} of {pages}), a date and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Numbers update when pages move</td></tr>
+    <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
   </table>
