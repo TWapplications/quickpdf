@@ -133,10 +133,13 @@ body.thumbs-on #pagenav { right: 186px; }
 .textLayer span[role="img"] { user-select: none; cursor: default; }
 .textLayer ::selection { background: rgb(30 100 255 / 0.28); color: transparent; }
 .textLayer br::selection { background: transparent; }
+body.tool-whiteoutsel .textLayer ::selection { background: rgb(120 130 145 / 0.45); }      /* preview of what gets covered */
+body.tool-redactsel .textLayer ::selection { background: rgb(0 0 0 / 0.7); }
+body.tool-highlightsel .textLayer ::selection { background: rgb(255 214 0 / 0.5); }
 .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
 .textLayer.selecting .endOfContent { top: 0; }
 body.over-item .textLayer :is(span, br), body.panning .textLayer :is(span, br) { cursor: inherit; }
-body:not(.tool-select) .textLayer, body:not(.tool-select) .textLayer :is(span, br) { pointer-events: none; user-select: none; cursor: inherit; }
+body:not(.tool-select):not(.tool-hidesel) .textLayer, body:not(.tool-select):not(.tool-hidesel) .textLayer :is(span, br) { pointer-events: none; user-select: none; cursor: inherit; }
 .page .num-badge { position: absolute; right: 6px; bottom: 4px; font-size: 11px; color: #9aa; pointer-events: none; }
 body.tool-hand #viewer, body.panning #viewer { cursor: grab; }
 body.panning #viewer { cursor: grabbing; }
@@ -199,15 +202,15 @@ body.tool-draw .page { cursor: crosshair; }
 #shapes-menu { position: fixed; z-index: 70; display: none; grid-template-columns: 1fr 1fr; gap: 2px; width: 410px;
                background: #2d323a; border: 1px solid #4a515d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px #0008; }
 #shapes-menu.open { display: grid; }
-#hide-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
+#hide-menu, #hl-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
              background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
-#hide-menu.open { display: flex; }
-#hide-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
-#hide-menu button:hover { background: #3a404a; }
-#hide-menu button.on { background: var(--accent); color: #fff; }
-#hide-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
-#hide-menu .name { flex: 1; }
-#hide-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
+#hide-menu.open, #hl-menu.open { display: flex; }
+#hide-menu button, #hl-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
+#hide-menu button:hover, #hl-menu button:hover { background: #3a404a; }
+#hide-menu button.on, #hl-menu button.on { background: var(--accent); color: #fff; }
+#hide-menu .ico, #hl-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
+#hide-menu .name, #hl-menu .name { flex: 1; }
+#hide-menu .key, #hl-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
 #hide-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #shapes-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0;
                       border-radius: 7px; padding: 7px 9px; cursor: pointer; text-align: left; font: inherit; }
@@ -569,18 +572,19 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
     <tr><td>T</td><td>Text: click and type. Esc or click elsewhere to finish</td></tr>
     <tr><td>D</td><td>Edit text: click a line of the PDF's own text to change it. It keeps the same size and colour, and the same font when possible. Drag an edited line to move it (the old words stay covered). Delete the edit to bring the original back</td></tr>
-    <tr><td>G</td><td>Highlight (see-through box)</td></tr>
+    <tr><td>G / F</td><td>Highlight ▾: G draws a see-through box, F highlights the words you select (drag across them, double-click a word, triple-click a line)</td></tr>
     <tr><td>Shapes ▾</td><td>All shapes are in the Shapes menu, or use these keys:</td></tr>
-    <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle)</td></tr>
+    <tr><td>R / O / E</td><td>Box / rounded box / circle outline (Shift = square / circle)</td></tr>
     <tr><td>L / A</td><td>Line / arrow (Shift = snap to 45°)</td></tr>
-    <tr><td>U / K</td><td>Underline / strikethrough</td></tr>
+    <tr><td>U</td><td>Underline (strikethrough for typed text is the S button in Style)</td></tr>
     <tr><td>B</td><td>Speech bubble: drag (or click) and type. Drag the round handle to point the tail</td></tr>
     <tr><td>P</td><td>Freehand pen</td></tr>
     <tr><td>Y / N</td><td>Tick / cross: click to stamp, drag to size</td></tr>
     <tr><td>M</td><td>Numbered marker: 1, 2, 3… (double-click one to change its number)</td></tr>
     <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
     <tr><td>S / Sign ▾</td><td>Last used signature. The Sign ▾ menu picks another one or adds a new one (drawn, typed in a handwriting font, or a picture)</td></tr>
-    <tr><td>W / X</td><td>Whiteout / black Redact box (in the Hide ▾ menu). These only cover: use Hide ▾ → "Save redacted copy…" to really remove what's underneath</td></tr>
+    <tr><td>W / X</td><td>Whiteout / black Redact: draw a box (in the Hide ▾ menu)</td></tr>
+    <tr><td>Q / Z</td><td>Whiteout / Redact by selecting text: drag across the words (double-click a word, triple-click a line) and they're covered, line by line. In Select, right-click selected text to highlight, whiteout or redact it. These only cover: use Hide ▾ → "Save redacted copy…" to really remove what's underneath</td></tr>
     <tr><td>Page Up / Down</td><td>Previous / next page. The box at the bottom right also has ◀ ▶, a page number you can type, and the page previews button</td></tr>
     <tr><td>C</td><td>Stamp. Stamp ▾ picks a stamp, sets the size, and "+ New stamp…" makes your own with today's date, an extra line and a signature line (with your signature on it if you like). Put it on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
@@ -597,6 +601,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="stamp-menu" role="menu"></div>
 <div id="ctx-menu" role="menu"></div>
 <div id="hide-menu" role="menu"></div>
+<div id="hl-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 

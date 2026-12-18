@@ -12,23 +12,30 @@
 
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
-  ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', 'G'],
+  ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', ''],
   ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['hide', 'Hide', ''],
 ];
-const HIDES = [['whiteout', 'Whiteout', 'W'], ['redact', 'Redact', 'X']];      // the Hide ▾ drop-down
+const HIDES = [                       // the Hide ▾ drop-down: draw a box, or select the words to cover
+  ['whiteout', 'Whiteout – Draw', 'W'], ['whiteoutsel', 'Whiteout – Select text', 'Q'],
+  ['redact', 'Redact – Draw', 'X'], ['redactsel', 'Redact – Select text', 'Z'],
+];
+const HLS = [['highlight', 'Highlight – Draw', 'G'], ['highlightsel', 'Highlight – Select text', 'F']];   // the Highlight ▾ drop-down
+// select-text tools -> the kind of box they make
+const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
 const SHAPES = [
-  ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
-  ['underline', 'Underline', 'U'], ['strike', 'Strikethrough', 'K'], ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
+  ['rect', 'Box', 'R'], ['rrect', 'Rounded box', 'O'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
+  ['underline', 'Underline', 'U'], ['bubble', 'Speech bubble', 'B'], ['pen', 'Freehand pen', 'P'],
   ['check', 'Tick', 'Y'], ['cross', 'Cross', 'N'], ['marker', 'Numbered marker', 'M'],
 ];
-const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES].filter((t) => t[2]);
+const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS].filter((t) => t[2]);
 const TOOL_TIPS = {
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
   text: 'Text: click where you want to type. Esc or click elsewhere to finish',
   edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
-  highlight: 'Highlight: drag a see-through box over text',
-  rect: 'Box: drag an outline (hold Shift for a square)', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
+  highlight: 'Highlight – Draw: drag a see-through box over anything',
+  highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
+  rect: 'Box: drag an outline (hold Shift for a square)', rrect: 'Rounded box: drag an outline with rounded corners (hold Shift for a square)', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
   strike: 'Strikethrough: drag along the middle of the text',
   arrow: 'Arrow: drag from tail to point (hold Shift to snap to 45°)',
@@ -40,14 +47,16 @@ const TOOL_TIPS = {
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
   whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it)',
   redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
+  whiteoutsel: 'Whiteout – Select text: drag across words (double-click a word, triple-click a line) and they are covered in the page colour',
+  redactsel: 'Redact – Select text: drag across words (double-click a word, triple-click a line) and they get a black box. Use "Save redacted copy…" to permanently remove them',
 };
 const DEFAULT_COLORS = {
-  text: '#000000', highlight: '#ffeb3b', rect: '#e53935', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
+  text: '#000000', highlight: '#ffeb3b', rect: '#e53935', rrect: '#e53935', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
   underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935', stamp: '#d32f2f',
   signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000',
 };
 const SWATCHES = ['#000000', '#e53935', '#1e88e5', '#43a047', '#ffeb3b', '#ff9800', '#ec407a', '#8e24aa', '#ffffff'];
-const BOX_KINDS = new Set(['rect', 'ellipse', 'highlight', 'whiteout', 'redact']);
+const BOX_KINDS = new Set(['rect', 'rrect', 'ellipse', 'highlight', 'whiteout', 'redact']);
 const LINE_KINDS = new Set(['line', 'arrow', 'underline', 'strike']);
 const STAMP_KINDS = new Set(['check', 'cross', 'marker', 'stamp']);     // click to place, keep proportions
 const SQUARE_KINDS = new Set(['signature', ...STAMP_KINDS]);            // resize keeps proportions
@@ -57,6 +66,8 @@ function rotPt(it, x, y, sign = 1) {
   const a = (sign * (it.rot || 0) * Math.PI) / 180, cx = it.x + it.w / 2, cy = it.y + it.h / 2, c = Math.cos(a), s = Math.sin(a);
   return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
 }
+// corner radius of a rounded box: a fifth of the short side, at least 6pt, never more than half of it
+const rrectRadius = (it) => { const m = Math.min(Math.abs(it.w), Math.abs(it.h)); return Math.min(m / 2, Math.max(6, m * 0.2)); };
 const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen']);
 const STAMP_SIZE = { check: 16, cross: 16, marker: 18, stamp: 26 };     // height in points
 const BASE_MAX_PIXELS = 8e6;     // full-page canvas cap; above this, a sharp "detail" canvas covers the visible part
@@ -1051,6 +1062,7 @@ function itemSvg(it, z, inline = false) {
     case 'highlight': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}" fill-opacity="0.5"/>`;
     case 'whiteout': case 'redact': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}"/>`;
     case 'rect': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`;
+    case 'rrect': { const rr = rrectRadius(it); return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${rr}" ry="${rr}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`; }
     case 'ellipse': return `<ellipse cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}" rx="${it.w / 2}" ry="${it.h / 2}" fill="none" stroke="${c}" stroke-width="${it.width}"/>`;
     case 'line': case 'underline': case 'strike':
       return `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round"/>`;
@@ -1224,7 +1236,7 @@ function hitItem(pi, x, y) {
       if (x >= it.x - tol && x <= it.x + it.w + tol && y >= it.y - tol && y <= it.y + it.h + tol) return it;
       const T = bubbleGeom(it).tail;
       if (T && (distToSeg(x, y, ...T.b1, ...T.tip) <= tol || distToSeg(x, y, ...T.b2, ...T.tip) <= tol)) return it;
-    } else if (it.kind === 'rect') {
+    } else if (it.kind === 'rect' || it.kind === 'rrect') {
       const inOuter = x >= b.x - tol && x <= b.x + b.w + tol && y >= b.y - tol && y <= b.y + b.h + tol;
       const inInner = x > b.x + tol && x < b.x + b.w - tol && y > b.y + tol && y < b.y + b.h - tol;
       if (inOuter && !inInner) return it;
@@ -1320,7 +1332,7 @@ function dragHandle(it, i, x, y, shift, orig) {
     if (it.kind === 'signature') it.width = Math.max(1, w / 110);
     return;
   }
-  setBoxFrom(it, ox, oy, x, y, shift && (it.kind === 'rect' || it.kind === 'ellipse'));
+  setBoxFrom(it, ox, oy, x, y, shift && (it.kind === 'rect' || it.kind === 'rrect' || it.kind === 'ellipse'));
 }
 function moveItem(it, orig, dx, dy) {
   if (LINE_KINDS.has(it.kind)) { it.x1 = orig.x1 + dx; it.y1 = orig.y1 + dy; it.x2 = orig.x2 + dx; it.y2 = orig.y2 + dy; }
@@ -1356,6 +1368,18 @@ viewer.addEventListener('pointerdown', (e) => {
   const pg = pageAt(e.clientX, e.clientY);
   if (!pg) { if (S.tool === 'select') { S.selected.clear(); renderAllAnnots(); } return; }
   const [x, y] = toPage(pg, e);
+  if (HIDE_SEL[S.tool]) {                    // the browser selects the words; pointerup covers them
+    if (S.selected.size) { S.selected.clear(); renderAllAnnots(); }
+    if (!pg.text?.querySelector('span')) {
+      window.getSelection()?.removeAllRanges();
+      status('This page has no selectable text (it may be a scan). Use the Draw version instead.', 6000);
+    } else if (!e.target.closest('.textLayer')) {
+      window.getSelection()?.removeAllRanges();
+      status(pg.text ? 'Start the drag on a word. (Pictures of text, like scans, can\'t be selected — use the Draw version.)'
+                     : 'This page has no selectable text (it may be a scan). Use the Draw version from the Hide menu.', 6000);
+    }
+    return;
+  }
   if (S.tool === 'select') {
     const h = hitHandle(pg.index, x, y), it = h ? null : hitItem(pg.index, x, y);
     if (!h && !it) {                          // nothing of ours here: let the browser select the page's text
@@ -1440,7 +1464,7 @@ viewer.addEventListener('pointermove', (e) => {
     pg.preview = s > 4 / S.zoom ? `<rect x="${x < d.x ? d.x - w : d.x}" y="${y < d.y ? d.y - s : d.y}" width="${w}" height="${s}" fill="none" stroke="#1e88e5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>` : '';
     renderAnnots(pg.index);
   } else if (d.type === 'draw') {
-    if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'ellipse'));
+    if (BOX_KINDS.has(d.it.kind) || d.it.kind === 'bubble') setBoxFrom(d.it, d.x, d.y, x, y, e.shiftKey && (d.it.kind === 'rect' || d.it.kind === 'rrect' || d.it.kind === 'ellipse'));
     else setLineTo(d.it, d.x, d.y, x, y, e.shiftKey);
     renderAnnots(pg.index);
   } else if (d.type === 'move') {
@@ -1558,6 +1582,19 @@ viewer.addEventListener('contextmenu', (e) => {
   const pg = pageAt(e.clientX, e.clientY);
   if (!pg) return;
   const [x, y] = toPage(pg, e), it = hitItem(pg.index, x, y);
+  const sel = window.getSelection();
+  if (!it && sel && !sel.isCollapsed && e.target.closest('.textLayer')) {     // selected words: copy, or hide them
+    e.preventDefault();
+    const m = $('#ctx-menu');
+    m.innerHTML = '<button data-a="copy">Copy<span class="k">Ctrl+C</span></button><div class="sep"></div>' +
+      '<button data-a="hl">Highlight selected text</button><button data-a="hidew">Whiteout selected text</button><button data-a="hider">Redact selected text</button>';
+    m.classList.add('open');
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.min(e.clientX, window.innerWidth - r.width - 6) + 'px';
+    m.style.top = Math.min(e.clientY, window.innerHeight - r.height - 6) + 'px';
+    ctxItem = 'selection';
+    return;
+  }
   if (!it) return;                                   // the page itself: the browser's menu (copy text etc.)
   e.preventDefault();
   if (S.editor) commitEditor();
@@ -1588,6 +1625,11 @@ $('#ctx-menu').onclick = (e) => {
   const a = e.target.closest('[data-a]')?.dataset.a, it = ctxItem;
   if (!a || !it) return;
   closeCtx();
+  if (it === 'selection') {
+    if (a === 'copy') { navigator.clipboard?.writeText(window.getSelection().toString()).catch(() => document.execCommand('copy')); status('Copied.', 2000); }
+    else coverSelection(a === 'hl' ? 'highlight' : a === 'hidew' ? 'whiteout' : 'redact');
+    return;
+  }
   const sel = S.items.filter((i) => S.selected.has(i.id));
   if (a === 'edit') editItem(it);
   else if (a === 'design') openStampCreator(S.stamps.find((d) => d.id === it.design));
@@ -1896,6 +1938,76 @@ async function editPdfText(pg, x, y) {
     : font.ps ? `Editing in ${font.local} from this computer, the same font as the original. Esc or click elsewhere when done.`
     : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${font.std}${font.bold ? ' bold' : ''}${font.italic ? ' italic' : ''}).`, 8000);
 }
+/* ---------- Whiteout / Redact by selecting text ---------- */
+// The words the browser has selected on the pages' text layers, as one tight box per line (page points).
+async function selectionBoxes() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return [];
+  const byPage = new Map();
+  for (let i = 0; i < sel.rangeCount; i++) {
+    for (const r of sel.getRangeAt(i).getClientRects()) {
+      if (r.width < 0.5 || r.height < 0.5) continue;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const pg = S.pages.find((p) => { const b = p.el.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
+      if (!pg || !pg.text) continue;
+      const b = pg.el.getBoundingClientRect(), z = S.zoom;
+      if (!byPage.has(pg)) byPage.set(pg, []);
+      byPage.get(pg).push({ x: (r.left - b.left) / z, y: (r.top - b.top) / z, w: r.width / z, h: r.height / z });
+    }
+  }
+  const out = [];
+  for (const [pg, rects] of byPage) {
+    const runs = await pageRuns(pg);
+    // fit each piece to the line of the PDF's own text it sits on (the text layer's boxes are a little loose)
+    const fitted = rects.map((r) => {
+      const cy = r.y + r.h / 2;
+      const run = runs.filter((u) => cy >= u.top - 1 && cy <= u.bottom + 1 && r.x < u.x + u.w + 2 && r.x + r.w > u.x - 2)
+        .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - cy) - Math.abs((b.top + b.bottom) / 2 - cy))[0];
+      if (!run) return { ...r, size: r.h };
+      const x1 = Math.max(r.x, run.x - 1), x2 = Math.min(r.x + r.w, run.x + run.w + 1);
+      return { x: x1, y: run.top, w: Math.max(0, x2 - x1), h: run.bottom - run.top, size: run.size };
+    }).filter((r) => r.w > 0.3);
+    // join the pieces of one line (but not across a wide gap, e.g. between columns)
+    fitted.sort((a, b) => a.y - b.y || a.x - b.x);
+    const lines = [];
+    for (const r of fitted) {
+      const ln = lines.find((l) => Math.abs((l.y + l.h / 2) - (r.y + r.h / 2)) < Math.min(l.h, r.h) * 0.5 &&
+                                  r.x <= l.x + l.w + Math.max(l.size, r.size) * 1.5 && r.x + r.w >= l.x - Math.max(l.size, r.size) * 1.5);
+      if (ln) {
+        const x1 = Math.min(ln.x, r.x), y1 = Math.min(ln.y, r.y), x2 = Math.max(ln.x + ln.w, r.x + r.w), y2 = Math.max(ln.y + ln.h, r.y + r.h);
+        Object.assign(ln, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, size: Math.max(ln.size, r.size) });
+      } else lines.push({ ...r });
+    }
+    for (const l of lines) {
+      const px = l.size * 0.08, py = l.size * 0.06;
+      out.push({ pg, x: l.x - px, y: l.y - py, w: l.w + 2 * px, h: l.h + 2 * py });
+    }
+  }
+  return out;
+}
+async function coverSelection(kind) {
+  const boxes = await selectionBoxes();
+  if (!boxes.length) return false;
+  snapshot();
+  const plainWhite = (S.colors.whiteout || '').toLowerCase() === '#ffffff';
+  for (const b of boxes) {
+    // whiteout in the page's own colour, so it disappears on tinted backgrounds too
+    const color = kind === 'whiteout' && plainWhite ? sampleColours(b.pg, b).bg : S.colors[kind];
+    S.items.push({ id: S.nextId++, page: b.pg.index, kind, color, x: b.x, y: b.y, w: b.w, h: b.h, width: 2 });
+  }
+  window.getSelection()?.removeAllRanges();
+  changed();
+  const n = boxes.length;
+  status(kind === 'highlight' ? `Highlighted ${n} line${n > 1 ? 's' : ''}. Ctrl+Z undoes.` : kind === 'redact'
+    ? `Redacted ${n} line${n > 1 ? 's' : ''}. This only covers the words: use Hide ▾ → "Save redacted copy…" to remove them for good. Ctrl+Z undoes.`
+    : `Covered ${n} line${n > 1 ? 's' : ''}. Ctrl+Z undoes.`, 7000);
+  return true;
+}
+document.addEventListener('pointerup', (e) => {
+  if (!HIDE_SEL[S.tool] || e.button !== 0 || !e.target.closest?.('#viewer')) return;
+  setTimeout(() => coverSelection(HIDE_SEL[S.tool]), 0);       // after the browser has finished the selection
+});
+
 let editHoverKey = '';
 function editHover(pg, e) {
   const clear = () => { if (editHoverKey) { const p = S.pages[+editHoverKey.split(':')[0]]; if (p) { p.preview = ''; renderAnnots(p.index); } editHoverKey = ''; } };
@@ -1922,7 +2034,7 @@ function loadFontkit() {
 
 /* ============================== style bar: font, size, B I U S, thickness, line style ============================== */
 const TEXT_STYLE_KEY = 'quickpdf.textStyle.v1';
-const LINE_STYLE_KINDS = new Set(['rect', 'ellipse', 'line', 'arrow', 'underline', 'strike', 'pen', 'bubble']);
+const LINE_STYLE_KINDS = new Set(['rect', 'rrect', 'ellipse', 'line', 'arrow', 'underline', 'strike', 'pen', 'bubble']);
 function loadTextStyle() {
   try { return { fam: 'std:Helvetica', bold: false, italic: false, underline: false, strike: false, ...JSON.parse(localStorage.getItem(TEXT_STYLE_KEY)) }; }
   catch (e) { return { fam: 'std:Helvetica', bold: false, italic: false, underline: false, strike: false }; }
@@ -2022,16 +2134,17 @@ function setTool(t) {
   if (S.editor) commitEditor();
   S.tool = t;
   document.body.className = document.body.className.replace(/\btool-\S+/g, '').trim() +
-    ` tool-${t === 'select' || t === 'hand' || t === 'text' || t === 'edittext' ? t : 'draw'}`;
+    ` tool-${t === 'select' || t === 'hand' || t === 'text' || t === 'edittext' ? t : HIDE_SEL[t] ? 'hidesel tool-' + t : 'draw'}`;
+  if (!HIDE_SEL[t]) window.getSelection()?.removeAllRanges();
   document.querySelectorAll('#tools .btn').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   const isShape = SHAPES.some((s) => s[0] === t);
   if (isShape) S.lastShape = t;
   updateShapesButton(isShape);
-  updateHideButton();
+  updateHideButton(); updateHlButton();
   if (t !== 'select') S.selected.clear();
   clearGhost();
   if ((STAMP_KINDS.has(t) || t === 'signature') && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
-  const c = S.colors[t];
+  const c = S.colors[HIDE_SEL[t] || t];
   $('#cur-color').style.visibility = c ? 'visible' : 'hidden';
   if (c) $('#cur-color').value = c;
   markSwatch(c);
@@ -2042,7 +2155,8 @@ function setTool(t) {
 function setColor(c) {
   const sel = S.items.filter((i) => S.selected.has(i.id));
   if (sel.length) { snapshot(); sel.forEach((i) => (i.color = c)); changed(); }
-  if (S.colors[S.tool]) { S.colors[S.tool] = c; $('#cur-color').value = c; markSwatch(c); }
+  const ck = HIDE_SEL[S.tool] || S.tool;
+  if (S.colors[ck]) { S.colors[ck] = c; $('#cur-color').value = c; markSwatch(c); }
 }
 function markSwatch(c) {             // ring around the colour the current tool will use
   c = (c || '').toLowerCase();
@@ -2622,6 +2736,15 @@ function itemOps(it, ctx) {
       ops.push(P.setFillingRgbColor(r, g, b)); rect(it.x, it.y, it.w, it.h); ops.push(P.fill()); break;
     case 'rect':
       ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width)); rect(it.x, it.y, it.w, it.h); ops.push(P.stroke()); break;
+    case 'rrect': {
+      const rr = rrectRadius(it), k = 0.5522847498 * rr, { x, y, w, h } = it;
+      ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width),
+        P.moveTo(x + rr, y), P.lineTo(x + w - rr, y), P.appendBezierCurve(x + w - rr + k, y, x + w, y + rr - k, x + w, y + rr),
+        P.lineTo(x + w, y + h - rr), P.appendBezierCurve(x + w, y + h - rr + k, x + w - rr + k, y + h, x + w - rr, y + h),
+        P.lineTo(x + rr, y + h), P.appendBezierCurve(x + rr - k, y + h, x, y + h - rr + k, x, y + h - rr),
+        P.lineTo(x, y + rr), P.appendBezierCurve(x, y + rr - k, x + rr - k, y, x + rr, y), P.closePath(), P.stroke());
+      break;
+    }
     case 'ellipse': {
       const k = 0.5522847498, cx = it.x + it.w / 2, cy = it.y + it.h / 2, rx = it.w / 2, ry = it.h / 2;
       ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.width), P.moveTo(cx + rx, cy),
@@ -3226,6 +3349,7 @@ window.addEventListener('keydown', (e) => {
 const ico = (body) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const SHAPE_ICONS = {
   rect: ico('<rect x="4" y="6" width="16" height="12" rx="1"/>'),
+  rrect: ico('<rect x="4" y="6" width="16" height="12" rx="4"/>'),
   ellipse: ico('<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>'),
   line: ico('<line x1="5" y1="19" x2="19" y2="5"/>'),
   arrow: ico('<line x1="5" y1="19" x2="18" y2="6"/><polyline points="10,6 18,6 18,14"/>'),
@@ -3248,6 +3372,9 @@ const TOOL_ICONS = {
   signature: ico16('<path d="M3 17c2.5-5 4.5-9 6-9 2 0-1 9 1 9s2.5-5 4-5 0 4 2 4 3-2 5-2"/><line x1="3" y1="21" x2="21" y2="21"/>'),
   whiteout: ico16('<rect x="4" y="6" width="16" height="12" rx="1.5"/><path d="M8 10h8M8 14h5" stroke-dasharray="2 2"/>'),
   redact: '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="7" width="18" height="10" rx="1.5" fill="currentColor"/></svg>',
+  highlightsel: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="8" width="18" height="8" rx="1" fill="currentColor" fill-opacity=".45" stroke="none"/><path d="M5 12h14"/><path d="M3 4h18M3 20h18" stroke-width="1.5"/></svg>',
+  whiteoutsel: ico16('<path d="M3 5h18M3 19h18"/><rect x="5" y="9" width="14" height="6" rx="1"/><path d="M12 8v8" stroke-width="1.5"/>'),
+  redactsel: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M3 19h18"/><rect x="4" y="9" width="16" height="6" rx="1" fill="currentColor" stroke="none"/></svg>',
   stamp: ico16('<path d="M9 3h6v5l3 3H6l3-3z"/><rect x="4" y="13" width="16" height="4" rx="1"/><line x1="5" y1="21" x2="19" y2="21"/>'),
 };
 S.lastShape = 'rect';
@@ -3268,6 +3395,28 @@ function toggleShapesMenu() {
   m.classList.add('open');
   $('#b-shapes').classList.add('menu-open');
 }
+S.lastHl = 'highlight';
+function updateHlButton() {
+  const b = $('#b-hl');
+  if (!b) return;
+  const active = HLS.some((h) => h[0] === S.tool);
+  if (active) S.lastHl = S.tool;
+  b.classList.toggle('on', active);
+  b.querySelector('.ico').innerHTML = TOOL_ICONS[S.lastHl];
+  document.querySelectorAll('#hl-menu [data-hl]').forEach((m) => m.classList.toggle('on', m.dataset.hl === S.tool));
+}
+function closeHlMenu() { $('#hl-menu').classList.remove('open'); $('#b-hl')?.classList.remove('menu-open'); }
+function toggleHlMenu() {
+  const m = $('#hl-menu');
+  if (m.classList.contains('open')) { closeHlMenu(); return; }
+  if (S.pdf && !HLS.some((h) => h[0] === S.tool)) setTool(S.lastHl);      // clicking Highlight starts highlighting straight away
+  const r = $('#b-hl').getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 300)) + 'px';
+  m.style.top = r.bottom + 6 + 'px';
+  m.classList.add('open'); $('#b-hl').classList.add('menu-open');
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#hl-menu, #b-hl')) closeHlMenu(); }, true);
+window.addEventListener('blur', closeHlMenu);
 S.lastHide = 'whiteout';
 function updateHideButton() {
   const b = $('#b-hide');
@@ -3297,7 +3446,7 @@ window.addEventListener('blur', closeShapesMenu);
 /* ============================== toolbar wiring ============================== */
 function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
-    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, underline, strikethrough, speech bubble, pen, tick, cross, numbered marker">` +
+    ? `<button class="btn shapes-btn" id="b-shapes" title="Box, rounded box, circle, line, arrow, underline, speech bubble, pen, tick, cross, numbered marker">` +
       `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
     : id === 'stamp'
     ? `<button class="btn shapes-btn" data-tool="stamp" id="b-stamp" title="Stamps: choose COPY, RECEIVED, PAID or your own wording (C = last used)">` +
@@ -3305,12 +3454,16 @@ function buildToolbar() {
     : id === 'signature'
     ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign" title="Signatures: pick one to place, or add a new one (Space = your ★ favourite, S = last used)">` +
       `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
+    : id === 'highlight'
+    ? `<button class="btn shapes-btn" id="b-hl" title="Highlight: draw a see-through box (G), or select the words to highlight (F)">` +
+      `<span class="ico"></span><span class="lbl">Highlight</span><span class="caret">▾</span></button>`
     : id === 'hide'
-    ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout (W) covers in white, Redact (X) in black. Save redacted… removes them for good">` +
+    ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
       `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
     : `<button class="btn" data-tool="${id}" title=""${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
+    if (e.target.closest('#b-hl')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleHlMenu(); return; }
     if (e.target.closest('#b-hide')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); toggleHideMenu(); return; }
     if (e.target.closest('#b-sign')) { closeStampMenu(); toggleSigMenu(); return; }
     if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
@@ -3336,9 +3489,18 @@ function buildToolbar() {
     if (S.pdf) setTool(b.dataset.hide); else status('Open a PDF first.', 3000);
   };
   updateHideButton();
+  $('#hl-menu').innerHTML = HLS.map(([id, label, key]) =>
+    `<button data-hl="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
+  $('#hl-menu').onclick = (e) => {
+    const b = e.target.closest('[data-hl]');
+    if (!b) return;
+    closeHlMenu();
+    if (S.pdf) setTool(b.dataset.hl); else status('Open a PDF first.', 3000);
+  };
+  updateHlButton();
   $('#swatches').innerHTML = SWATCHES.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join(' ');
   $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
-  $('#cur-color').oninput = (e) => { if (S.colors[S.tool]) { S.colors[S.tool] = e.target.value; markSwatch(e.target.value); } };
+  $('#cur-color').oninput = (e) => { const ck = HIDE_SEL[S.tool] || S.tool; if (S.colors[ck]) { S.colors[ck] = e.target.value; markSwatch(e.target.value); } };
   $('#cur-color').onchange = (e) => setColor(e.target.value);
   $('#i-width').onchange = (e) => { S.width = clamp(+e.target.value || 2, 1, 20); e.target.value = S.width; applyStyleToSelection(); };
   $('#i-size').onchange = (e) => { S.fontSize = clamp(+e.target.value || 12, 5, 96); e.target.value = S.fontSize; applyStyleToSelection(); };
