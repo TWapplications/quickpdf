@@ -399,6 +399,26 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #toast .sub { font-weight: normal; opacity: .85; margin-left: 6px; }
 #dlg-folders { max-width: 520px; }
 #dlg-settings { width: 500px; }
+#dlg-hf { width: 900px; max-width: 96vw; }
+#dlg-hf .hf-body { display: flex; gap: 22px; align-items: flex-start; }
+#dlg-hf .hf-opts { flex: 1; min-width: 0; }
+#dlg-hf .hf-h { font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #5a6270; margin: 10px 0 5px; }
+#dlg-hf .hf-row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+#dlg-hf .hf-row3 input { min-width: 0; padding: 6px 8px; }
+#dlg-hf .hf-row3 input:nth-child(2) { text-align: center; } #dlg-hf .hf-row3 input:nth-child(3) { text-align: right; }
+#hf-tokens { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 9px 0 4px; font-size: 12px; color: #5a6270; }
+#hf-tokens button { padding: 3px 9px; font-size: 12px; border-radius: 12px; }
+#dlg-hf .hf-grid { display: grid; grid-template-columns: 105px 1fr; gap: 10px 10px; align-items: center; margin-top: 14px; }
+#dlg-hf .hf-grid > span { font-weight: 600; font-size: 13px; }
+#dlg-hf .hf-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+#hf-start { width: 64px; } #hf-size { width: 58px; } #hf-range { width: 120px; } #hf-margin { width: 160px; }
+#hf-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 8px; }
+#dlg-hf .hf-side { flex: none; width: 300px; }
+#hf-preview { position: relative; background: #fff; box-shadow: 0 1px 6px #0003; border: 1px solid #d5dae2; }
+#hf-preview canvas, #hf-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#dlg-hf .hf-pvnav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12.5px; }
+#dlg-hf .hf-side .hint { font-size: 11.5px; }
+#dlg-hf .danger-btn { color: #c62828; }
 #dlg-settings .set-sec { padding: 12px 0; border-top: 1px solid #e3e7ee; }
 #dlg-settings .set-sec:first-of-type { border-top: 0; padding-top: 2px; }
 #dlg-settings .set-h { font-weight: 700; }
@@ -430,7 +450,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
     <button class="btn" id="b-redacted" style="display:none" title="Save a copy where everything under Whiteout/Redact boxes is permanently removed">Save redacted…</button>
     <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
-    <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, remove pages">Pages</button>
+    <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, turn or remove pages">Pages</button>
+    <button class="btn" id="b-hf" title="Header &amp; footer: page numbers, document number, revision, date… on every page">Header &amp; footer</button>
   </div>
   <div class="grp tools">
     <span class="cap">Tools</span>
@@ -615,6 +636,34 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <div class="row"><span class="dim">Enter = OK</span><span class="grow"></span><button type="button" id="st-cancel">Cancel</button><button class="primary" id="st-ok" value="ok">OK</button></div>
   </form>
 </dialog>
+<dialog id="dlg-hf">
+  <h2>Header &amp; footer</h2>
+  <form id="hf-form" onsubmit="return false"><div class="hf-body"><div class="hf-opts">
+    <div class="hf-h">Header</div>
+    <div class="hf-row3"><input id="hf-hl" placeholder="Left"><input id="hf-hc" placeholder="Centre"><input id="hf-hr" placeholder="Right"></div>
+    <div class="hf-h">Footer</div>
+    <div class="hf-row3"><input id="hf-fl" placeholder="Left"><input id="hf-fc" placeholder="Centre"><input id="hf-fr" placeholder="Right"></div>
+    <div id="hf-tokens"><span>Add to the box you're typing in:</span>
+      <button type="button" data-tok="{page}" title="This page's number">Page #</button><button type="button" data-tok="{pages}" title="The number of the last page">Total pages</button>
+      <button type="button" data-tok="{date}" title="The date set below">Date</button><button type="button" data-tok="{file}" title="The file's name">File name</button></div>
+    <div class="hf-grid">
+      <span>Pages</span><div class="hf-inline"><select id="hf-apply"><option value="all">All pages</option><option value="skip">All except the first (title page)</option><option value="list">These pages…</option></select>
+        <input id="hf-range" placeholder="e.g. 2-5, 8"></div>
+      <span>Numbering</span><div class="hf-inline">Start at <input type="number" id="hf-start" min="0" max="99999" step="1">
+        <label id="hf-skiprow"><input type="checkbox" id="hf-skipcount"> Don't count the first page (page 2 is numbered first)</label></div>
+      <span>Date</span><div class="hf-inline"><input type="date" id="hf-date"><select id="hf-datefmt"></select></div>
+      <span>Text</span><div class="hf-inline"><select id="hf-font"><option value="sans">Helvetica / Arial</option><option value="serif">Times</option><option value="mono">Courier</option></select>
+        <input type="number" id="hf-size" min="4" max="72" step="0.5" title="Size in points"><label><input type="checkbox" id="hf-bold"> Bold</label><input type="color" id="hf-color" title="Colour"></div>
+      <span>From the edge</span><div class="hf-inline"><input type="range" id="hf-margin" min="8" max="72" step="1"><span id="hf-margin-val" class="hint"></span></div>
+    </div>
+    <div id="hf-err"></div>
+  </div><div class="hf-side">
+    <div id="hf-preview"></div>
+    <div class="hf-pvnav"><button type="button" id="hf-pv-prev">◀</button><span id="hf-pv-label"></span><button type="button" id="hf-pv-next">▶</button></div>
+    <p class="hint">The dashed lines show the distance from the edge. Numbers update by themselves when pages are moved, added or removed.</p>
+  </div></div></form>
+  <div class="row"><button id="hf-remove" class="danger-btn">Remove header &amp; footer</button><span class="grow"></span><button id="hf-cancel">Cancel</button><button class="primary" id="hf-ok">Apply</button></div>
+</dialog>
 <dialog id="dlg-settings">
   <h2>Settings</h2>
   <div class="set-sec"><div class="set-h">Signatures</div><div class="set-info" id="set-sig-info"></div>
@@ -662,6 +711,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Pages</td><td>Pages (top left) shows every page: drag to put them in order (Ctrl/Shift-click to move several), + Blank page, + Pages from PDF (or drag PDFs in from Explorer), Turn left / right ([ ]), Duplicate, Remove (Del). Annotations turn with their page. Done applies it, Ctrl+Z undoes it</td></tr>
+    <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text at the left, centre or right of the top and bottom of every page, with page numbers ({page} of {pages}), a date and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
   </table>

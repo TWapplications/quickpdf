@@ -586,7 +586,7 @@ async function openFile(file, handle = null) {
   try {
     let bytes = new Uint8Array(await file.arrayBuffer());
     let pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
-    let items = [];
+    let items = [], hf = null;
     // Our own earlier annotations? Lift them off the pages so they are editable again.
     let custom = null;
     try {
@@ -598,14 +598,14 @@ async function openFile(file, handle = null) {
         const res = await liftLayer(bytes, JSON.parse(custom));
         if (res) {
           closeDoc(pdf);
-          bytes = res.bytes; items = res.items; Object.assign(S.images, res.images);
+          bytes = res.bytes; items = res.items; hf = res.hf || null; Object.assign(S.images, res.images);
           pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
         }
       } catch (e) { console.warn('Could not restore annotations as editable', e); }
     }
     if (token !== S.docToken) { closeDoc(pdf); return false; }
     if (S.pdf) closeDoc(S.pdf);
-    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, undo: [], redo: [],
+    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, undo: [], redo: [],
                        dirty: false, selected: new Set() });
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
@@ -669,7 +669,7 @@ async function liftLayer(bytes, meta) {
   if (imgRef instanceof P.PDFRef) doc.context.delete(imgRef);
   doc.catalog.delete(P.PDFName.of(META_KEY + 'Images'));
   info.delete(P.PDFName.of(META_KEY));
-  return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items, images };
+  return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items, images, hf: meta.hf || null };
 }
 const refKey = (r) => `${r.objectNumber} ${r.generationNumber}`;
 function contentRefs(node) {
@@ -1238,7 +1238,7 @@ function renderAnnots(pi) {
   const ed = S.editor?.item;
   if (ed?.cover && ed.page === pi && !S.items.includes(ed)) ann = itemSvg(ed, S.zoom) + ann;   // a new edit: cover the original while typing
   pg.hl.innerHTML = hl;
-  pg.ann.innerHTML = ann + sel + (pg.ghost || '') + (pg.preview || '');
+  pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '');
 }
 function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); }
 
@@ -1252,6 +1252,7 @@ function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
 function undo() {
   if (S.editor) commitEditor();
   if (!S.undo.length) return;
+  if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
   if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
   S.redo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.undo.pop());
@@ -1260,6 +1261,7 @@ function undo() {
 }
 function redo() {
   if (!S.redo.length) return;
+  if (S.redo.at(-1)?.hf !== undefined) { S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.redo.pop().hf); changed(); return; }
   if (typeof S.redo.at(-1) === 'object') { restoreDocState(S.redo.pop(), S.undo); return; }
   S.undo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.redo.pop());
@@ -1276,7 +1278,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
@@ -3070,6 +3072,14 @@ async function buildPdf({ redacted = false } = {}) {
   }
   const layer = {};
   const pages = doc.getPages();
+  // header & footer: the pages it shows on, and its font
+  const hf = S.hf, hfPages = new Set();
+  let hfFont = null, hfSet = null;
+  if (hf) {
+    for (let i = 0; i < pages.length; i++) if (!redactPages.has(i) && hfPlace(hf, i, pages.length, S.pages[i].w, S.pages[i].h).length) hfPages.add(i);
+    if (hfPages.size) { const f = HF_FONTS[hf.font] || HF_FONTS.sans; hfFont = await doc.embedFont(f[hf.bold ? 1 : 0]); hfSet = new Set(hfFont.getCharacterSet()); }
+  }
+  for (const i of hfPages) if (!byPage.has(i)) byPage.set(i, []);
   const usedImages = {}, embedded = {};
   for (const it of S.items) if (it.img && S.images[it.img] && !redactPages.has(it.page)) usedImages[it.img] = S.images[it.img];
   for (const [key, url] of Object.entries(usedImages)) embedded[key] = await doc.embedPng(dataUrlBytes(url));
@@ -3102,6 +3112,7 @@ async function buildPdf({ redacted = false } = {}) {
     };
     const ops = [P.pushGraphicsState(), P.concatTransformationMatrix(...invert(S.pages[pi].transform)),
                  P.setLineCap(P.LineCapStyle.Round), P.setLineJoin(P.LineJoinStyle.Round)];
+    if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet));
     for (const it of list) ops.push(...itemOps(it, ctx));
     ops.push(P.popGraphicsState());
     page.pushOperators(...ops);
@@ -3115,7 +3126,7 @@ async function buildPdf({ redacted = false } = {}) {
       for (const k of keys) dict.set(P.PDFName.of(k), doc.context.register(doc.context.stream(dataUrlBytes(usedImages[k]), { Type: 'QuickPDFImage' })));
       doc.catalog.set(P.PDFName.of(META_KEY + 'Images'), doc.context.register(dict));   // not in Info: viewers list Info entries
     }
-    if (S.items.length) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: S.items })));
+    if (S.items.length || S.hf) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: S.items, ...(S.hf ? { hf: S.hf } : {}) })));
     return doc.save({ useObjectStreams: false });
   }
   // Redacted copy: build a brand-new document so nothing from the covered areas survives anywhere in the file.
@@ -3143,7 +3154,7 @@ async function rasterPage(i) {        // page + its annotations as one flat imag
   const g = c.getContext('2d');
   await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${pg.w} ${pg.h}">` +
-              S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
+              hfSvg(S.hf, i, S.pages.length, pg.w, pg.h) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
   const hls = S.items.filter((it) => it.page === i && it.kind === 'highlight');
   if (hls.length) {
     g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5;
@@ -4035,6 +4046,152 @@ async function restoreDocState(entry, pushTo) {
   goToPage(Math.min(cur, S.pages.length - 1));
 }
 
+/* ============================== Header & footer ============================== */
+// One set of settings for the whole document (S.hf), drawn on every page it applies to, on screen and
+// when saving. Page numbers are worked out as pages are drawn, so they stay right after pages move.
+const HF_KEY = 'quickpdf.hf.v1', HF_SLOTS = ['hl', 'hc', 'hr', 'fl', 'fc', 'fr'];
+const HF_FONTS = { sans: ['Helvetica', 'Helvetica-Bold', FONT_CSS], serif: ['Times-Roman', 'Times-Bold', STD_CSS.Times], mono: ['Courier', 'Courier-Bold', STD_CSS.Courier] };
+const hfDefaults = () => ({ hl: '', hc: '', hr: '', fl: '', fc: '', fr: 'Page {page} of {pages}', apply: 'all', range: '', start: 1, skipCount: false,
+                            date: todayISO(), dateFmt: 'MMM D, YYYY', font: 'sans', bold: false, size: 9, color: '#000000', margin: 24 });
+function hfLastUsed() { try { const v = JSON.parse(localStorage.getItem(HF_KEY)); if (v) return { ...hfDefaults(), ...v, date: todayISO() }; } catch (e) { /* ignore */ } return hfDefaults(); }
+// the text of one slot on page i (0-based), or '' where the header/footer doesn't apply
+function hfPageInfo(hf, i, n) {
+  let on = hf.apply === 'all' || (hf.apply === 'skip' && i > 0);
+  if (hf.apply === 'list') { const set = parsePages(hf.range || '', n); on = set instanceof Set && set.has(i); }
+  if (!on) return null;
+  const skipped = hf.apply === 'skip' && hf.skipCount, start = Math.max(0, Math.round(+hf.start || 1));
+  return { num: start + i - (skipped ? 1 : 0), total: start + (n - (skipped ? 1 : 0)) - 1 };
+}
+function hfText(hf, slot, info) {
+  const t = hf[slot] || '';
+  if (!t.trim()) return '';
+  const date = fmtDate(hf.dateFmt || 'MMM D, YYYY', new Date((hf.date || todayISO()) + 'T12:00:00'));
+  return t.replace(/\{page\}/gi, info.num).replace(/\{pages\}/gi, info.total).replace(/\{date\}/gi, date)
+          .replace(/\{file\}/gi, (S.fileName || '').replace(/\.pdf$/i, ''));
+}
+// [text, x, baseline y, anchor] for each slot used on page i, in the page's (as shown) coordinates
+function hfPlace(hf, i, n, W, H) {
+  const info = hfPageInfo(hf, i, n);
+  if (!info) return [];
+  const m = clamp(+hf.margin || 24, 4, 144), s = clamp(+hf.size || 9, 4, 72), out = [];
+  for (const slot of HF_SLOTS) {
+    const text = hfText(hf, slot, info);
+    if (!text) continue;
+    const y = slot[0] === 'h' ? m + s * 0.75 : H - m, a = slot[1];
+    out.push([text, a === 'l' ? m : a === 'c' ? W / 2 : W - m, y, a]);
+  }
+  return out;
+}
+function hfSvg(hf, i, n, W, H) {
+  if (!hf) return '';
+  const f = HF_FONTS[hf.font] || HF_FONTS.sans, s = clamp(+hf.size || 9, 4, 72);
+  return hfPlace(hf, i, n, W, H).map(([t, x, y, a]) =>
+    `<text x="${x}" y="${y}" text-anchor="${a === 'l' ? 'start' : a === 'c' ? 'middle' : 'end'}" font-family="${esc(f[2])}" font-size="${s}"` +
+    `${hf.bold ? ' font-weight="bold"' : ''} fill="${esc(hf.color || '#000')}" xml:space="preserve">${esc(t)}</text>`).join('');
+}
+// PDF drawing operators for page i (inside the same flipped space the annotations use)
+function hfOps(hf, i, n, W, H, font, fname, charset) {
+  const P = PDFLib, s = clamp(+hf.size || 9, 4, 72), [r, g, b] = hexRgb(hf.color || '#000000'), ops = [];
+  for (const [t, x, y, a] of hfPlace(hf, i, n, W, H)) {
+    const safe = [...t].map((ch) => (charset.has(ch.codePointAt(0)) ? ch : '?')).join(''), w = font.widthOfTextAtSize(safe, s);
+    const x0 = a === 'l' ? x : a === 'c' ? x - w / 2 : x - w;
+    ops.push(P.setFillingRgbColor(r, g, b), P.beginText(), P.setFontAndSize(fname, s), P.setTextMatrix(1, 0, 0, -1, x0, y), P.showText(font.encodeText(safe)), P.endText());
+  }
+  return ops;
+}
+
+// ---- the Header & footer window ----
+let hfEdit = null, hfFocus = 'fr', hfPrevPage = 0;
+function openHeaderFooter() {
+  if (!S.pdf) { status('Open a PDF first.', 3000); return; }
+  if (S.editor) commitEditor();
+  hfEdit = S.hf ? { ...S.hf } : hfLastUsed();
+  hfPrevPage = Math.min(currentPage(), S.pages.length - 1);
+  for (const k of HF_SLOTS) $('#hf-' + k).value = hfEdit[k] || '';
+  $('#hf-apply').value = hfEdit.apply; $('#hf-range').value = hfEdit.range || '';
+  $('#hf-start').value = hfEdit.start; $('#hf-skipcount').checked = !!hfEdit.skipCount;
+  $('#hf-date').value = hfEdit.date || todayISO();
+  $('#hf-datefmt').innerHTML = DATE_FMTS.map((f) => `<option value="${f}">${esc(fmtDate(f, new Date((hfEdit.date || todayISO()) + 'T12:00:00')))}</option>`).join('');
+  $('#hf-datefmt').value = hfEdit.dateFmt;
+  $('#hf-font').value = hfEdit.font; $('#hf-bold').checked = !!hfEdit.bold;
+  $('#hf-size').value = hfEdit.size; $('#hf-color').value = hfEdit.color; $('#hf-margin').value = hfEdit.margin;
+  $('#hf-remove').style.display = S.hf ? '' : 'none';
+  hfFocus = 'fr';
+  $('#dlg-hf').showModal();
+  hfRead();
+  $('#hf-' + (HF_SLOTS.find((k) => hfEdit[k]) || 'fr')).focus();
+}
+function hfRead() {
+  for (const k of HF_SLOTS) hfEdit[k] = $('#hf-' + k).value;
+  Object.assign(hfEdit, { apply: $('#hf-apply').value, range: $('#hf-range').value.trim(), start: Math.max(0, Math.round(+$('#hf-start').value || 1)),
+    skipCount: $('#hf-skipcount').checked, date: $('#hf-date').value || todayISO(), dateFmt: $('#hf-datefmt').value, font: $('#hf-font').value,
+    bold: $('#hf-bold').checked, size: clamp(+$('#hf-size').value || 9, 4, 72), color: $('#hf-color').value, margin: clamp(+$('#hf-margin').value || 24, 4, 144) });
+  $('#hf-range').style.display = hfEdit.apply === 'list' ? '' : 'none';
+  $('#hf-skiprow').style.display = hfEdit.apply === 'skip' ? '' : 'none';
+  $('#hf-margin-val').textContent = `${(hfEdit.margin / 72).toFixed(2)}″ · ${Math.round(hfEdit.margin / 72 * 25.4)} mm`;
+  let err = '';
+  if (hfEdit.apply === 'list') { const r = parsePages(hfEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
+  $('#hf-err').textContent = err;
+  $('#hf-ok').disabled = !!err;
+  hfPreview();
+}
+async function hfPreview() {
+  const pg = S.pages[hfPrevPage], box = $('#hf-preview');
+  if (!pg) return;
+  const n = S.pages.length, wpx = 300, hpx = Math.round(wpx * pg.h / pg.w), dpr = window.devicePixelRatio || 1;
+  $('#hf-pv-label').textContent = `Page ${hfPrevPage + 1} of ${n}`;
+  $('#hf-pv-prev').disabled = hfPrevPage <= 0; $('#hf-pv-next').disabled = hfPrevPage >= n - 1;
+  let c = box.querySelector('canvas');
+  if (!c || c.dataset.page !== String(hfPrevPage)) {
+    c = document.createElement('canvas'); c.dataset.page = hfPrevPage;
+    const vp = pg.proxy.getViewport({ scale: (wpx * dpr) / pg.w });
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    box.style.width = wpx + 'px'; box.style.height = hpx + 'px';
+    box.innerHTML = ''; box.appendChild(c);
+    box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${pg.w} ${pg.h}" preserveAspectRatio="none"></svg>`);
+    try { await pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; } catch (e) { /* ignore */ }
+  }
+  const m = clamp(+hfEdit.margin || 24, 4, 144);
+  box.querySelector('svg').innerHTML = S.items.filter((it) => it.page === hfPrevPage).map((it) => itemSvg(it, 1, true)).join('') +
+    `<g stroke="#1e88e5" stroke-dasharray="3 3" stroke-width="0.8" opacity=".55"><line x1="0" x2="${pg.w}" y1="${m}" y2="${m}"/><line x1="0" x2="${pg.w}" y1="${pg.h - m}" y2="${pg.h - m}"/></g>` +
+    hfSvg(hfEdit, hfPrevPage, n, pg.w, pg.h);
+}
+function hfApply(next) {
+  if (next) {
+    if (!HF_SLOTS.some((k) => next[k].trim())) { next = null; }
+    else { try { localStorage.setItem(HF_KEY, JSON.stringify(next)); } catch (e) { /* ignore */ } }
+  }
+  S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.redo = [];
+  S.hf = next;
+  changed();
+  status(next ? 'Header & footer added. Ctrl+Z undoes; Header & footer again to change them.' : 'Header & footer removed.', 6000);
+}
+function wireHeaderFooter() {
+  $('#b-hf').onclick = openHeaderFooter;
+  $('#hf-form').addEventListener('input', hfRead);
+  $('#hf-form').addEventListener('change', hfRead);
+  for (const k of HF_SLOTS) $('#hf-' + k).addEventListener('focus', () => (hfFocus = k));
+  $('#hf-tokens').addEventListener('pointerdown', (e) => e.preventDefault());       // keep the cursor in the text box
+  $('#hf-tokens').onclick = (e) => {
+    const b = e.target.closest('[data-tok]');
+    if (!b) return;
+    const inp = $('#hf-' + hfFocus), tok = b.dataset.tok, a = inp.selectionStart ?? inp.value.length, z = inp.selectionEnd ?? a;
+    inp.value = inp.value.slice(0, a) + tok + inp.value.slice(z);
+    inp.focus(); inp.setSelectionRange(a + tok.length, a + tok.length);
+    hfRead();
+  };
+  $('#hf-date').addEventListener('change', () => {
+    const v = $('#hf-datefmt').value;
+    $('#hf-datefmt').innerHTML = DATE_FMTS.map((f) => `<option value="${f}">${esc(fmtDate(f, new Date(($('#hf-date').value || todayISO()) + 'T12:00:00')))}</option>`).join('');
+    $('#hf-datefmt').value = v; hfRead();
+  });
+  $('#hf-pv-prev').onclick = () => { hfPrevPage = Math.max(0, hfPrevPage - 1); hfPreview(); };
+  $('#hf-pv-next').onclick = () => { hfPrevPage = Math.min(S.pages.length - 1, hfPrevPage + 1); hfPreview(); };
+  $('#hf-cancel').onclick = () => $('#dlg-hf').close();
+  $('#hf-remove').onclick = () => { $('#dlg-hf').close(); hfApply(null); };
+  $('#hf-ok').onclick = () => { hfRead(); if ($('#hf-ok').disabled) return; $('#dlg-hf').close(); hfApply({ ...hfEdit }); };
+}
+
 /* ============================== toolbar wiring ============================== */
 // Full labels when the toolbar fits on one row on this computer (its fonts, zoom and window), otherwise icons only.
 function fitToolbar() {
@@ -4087,6 +4244,7 @@ function buildToolbar() {
   updateShapesButton(false);
   requestAnimationFrame(fitToolbar);
   wireOrganizer();
+  wireHeaderFooter();
   $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
     '<div class="sep"></div><button data-act="redacted"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
