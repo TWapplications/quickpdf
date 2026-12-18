@@ -13,7 +13,7 @@
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
   ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', ''],
-  ['pen', 'Pen', ''], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['hide', 'Hide', ''],
+  ['pen', 'Pen', ''], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['note', 'Comment', 'O'], ['hide', 'Hide', ''],
 ];
 const HIDES = [                       // the Hide ▾ drop-down: draw a box, or select the words to cover
   ['whiteout', 'Whiteout – Draw', 'W'], ['whiteoutsel', 'Whiteout – Select text', 'Q'],
@@ -48,6 +48,7 @@ const TOOL_TIPS = {
   marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
   stamp: 'Stamp: click to place, or drag to size it. Stamp ▾ picks a stamp, makes your own (date, signature line) and sets the size. Double-click a stamp to change it',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
+  note: 'Comment: click to add a sticky note and type. Click a note to open it. Saved as real PDF comments: Adobe, Bluebeam and Edge show them too',
   whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it)',
   redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
   whiteoutsel: 'Whiteout – Select text: drag across words (double-click a word, triple-click a line) and they are covered in the page colour',
@@ -56,7 +57,7 @@ const TOOL_TIPS = {
 const DEFAULT_COLORS = {
   text: '#000000', highlight: '#ffeb3b', rect: '#e53935', rrect: '#e53935', cloud: '#e53935', hlpen: '#ffeb3b', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
   underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935', stamp: '#d32f2f',
-  signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000',
+  signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000', note: '#ffd200',
 };
 const SWATCHES = ['#000000', '#e53935', '#1e88e5', '#43a047', '#ffeb3b', '#ff9800', '#ec407a', '#8e24aa', '#ffffff'];
 const BOX_KINDS = new Set(['rect', 'rrect', 'cloud', 'ellipse', 'highlight', 'whiteout', 'redact']);
@@ -244,7 +245,7 @@ function textSize(it) {
   return { w, h: lines.length * it.size * LINE_H, lines };
 }
 function bbox(it) {
-  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind)) return { x: it.x, y: it.y, w: it.w, h: it.h };
+  if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'note') return { x: it.x, y: it.y, w: it.w, h: it.h };
   if (it.kind === 'bubble') {
     if (it.tx === undefined) return { x: it.x, y: it.y, w: it.w, h: it.h };
     const x = Math.min(it.x, it.tx), y = Math.min(it.y, it.ty);
@@ -603,9 +604,19 @@ async function openFile(file, handle = null) {
         }
       } catch (e) { console.warn('Could not restore annotations as editable', e); }
     }
+    // Sticky-note comments (from QuickPDF, Adobe, Bluebeam, Edge…) become notes you can open, edit and move
+    let others = [];
+    try {
+      const imp = await importComments(pdf, bytes);
+      if (imp.bytes) { closeDoc(pdf); bytes = imp.bytes; pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise; }
+      let id = items.reduce((m, it) => Math.max(m, it.id || 0), 0);
+      for (const n of imp.notes) n.id = ++id;
+      items = items.concat(imp.notes); others = imp.others;
+    } catch (e) { console.warn('Could not read the comments', e); }
     if (token !== S.docToken) { closeDoc(pdf); return false; }
     if (S.pdf) closeDoc(S.pdf);
-    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, undo: [], redo: [],
+    if (NOTE) closeNote(true);
+    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, others, undo: [], redo: [],
                        dirty: false, selected: new Set() });
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
@@ -616,7 +627,8 @@ async function openFile(file, handle = null) {
     renderAllAnnots();
     updateTitle();
     status(`Opened ${file.name}: ${pdf.numPages} page${pdf.numPages === 1 ? '' : 's'}` +
-           (items.length ? `, ${items.length} editable annotation${items.length === 1 ? '' : 's'}` : '') +
+           ((n) => (n ? `, ${n} editable annotation${n === 1 ? '' : 's'}` : ''))(items.filter((it) => it.kind !== 'note').length) +
+           (noteCount() ? `, ${noteCount()} comment${noteCount() === 1 ? '' : 's'} (see the Comments tab at the right)` : '') +
            '', 5000);
     return true;
   } catch (e) {
@@ -1158,6 +1170,7 @@ function itemSvg(it, z, inline = false) {
       const pts = it.points.length === 1 ? [it.points[0], it.points[0]] : it.points;
       return `<path d="M${pts.map((p) => p.join(' ')).join('L')}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"${it.hl ? ' stroke-opacity="0.5" style="mix-blend-mode:multiply"' : ''}/>`;
     }
+    case 'note': return noteSvg(it);
     case 'check': case 'cross':
       return `<path d="${(k === 'check' ? CHECK_PTS : CROSS_PTS).map((s) => 'M' + s.map(([px, py]) => `${it.x + px * it.w} ${it.y + py * it.h}`).join('L')).join('')}" fill="none" stroke="${c}" stroke-width="${stampWidth(it)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'marker': {
@@ -1240,7 +1253,7 @@ function renderAnnots(pi) {
   pg.hl.innerHTML = hl;
   pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '');
 }
-function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); }
+function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); notesChanged(); }
 
 /* ============================== undo / changes ============================== */
 function snapshot() {
@@ -1249,6 +1262,8 @@ function snapshot() {
   S.redo = [];
 }
 function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
+let notesListTimer = 0;
+function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(renderNotesList); }
 function undo() {
   if (S.editor) commitEditor();
   if (!S.undo.length) return;
@@ -1496,6 +1511,7 @@ viewer.addEventListener('pointerdown', (e) => {
     else if (!S.selected.has(it.id)) S.selected = new Set([it.id]);
     const sel = S.items.filter((i) => S.selected.has(i.id));
     S.drag = { type: 'move', x, y, pg, items: sel.map((i) => [i, { ...i }]), before: JSON.stringify(S.items), moved: false };
+    if (it.kind === 'note' && !e.shiftKey && sel.length === 1) S.drag.clickEdit = it;     // a click (no drag) opens the note
     renderAllAnnots();
     return;
   }
@@ -1521,6 +1537,16 @@ viewer.addEventListener('pointerdown', (e) => {
     if (!sig) { newSignature(); return; }
     pg.ghost = '';
     S.drag = { type: 'sig', pg, x, y, sig, cx: x, cy: y };
+    return;
+  }
+  if (S.tool === 'note') {
+    e.preventDefault();
+    const hit = hitItem(pg.index, x, y);
+    if (hit && hit.kind === 'note') {                 // drag to move it, click to open it
+      S.selected = new Set([hit.id]);
+      S.drag = { type: 'move', x, y, pg, items: [[hit, { ...hit }]], before: JSON.stringify(S.items), moved: false, clickEdit: hit };
+      renderAllAnnots();
+    } else placeNote(pg, x, y);
     return;
   }
   if (STAMP_KINDS.has(S.tool)) {
@@ -1625,7 +1651,7 @@ viewer.addEventListener('pointerup', (e) => {
   } else if (d.type === 'move' && d.moved) {
     pushBefore(d.before); changed();
   } else if (d.type === 'move' && d.clickEdit) {
-    openEditor(d.pg, d.clickEdit);
+    if (d.clickEdit.kind === 'note') openNote(d.clickEdit); else openEditor(d.pg, d.clickEdit);
   } else if (d.type === 'resize') {
     pushBefore(d.before); changed();
   } else if (d.type === 'sig') {
@@ -1672,6 +1698,7 @@ function editItem(it) {
     const n = parseInt(v, 10);
     if (v !== null && n >= 0 && n !== it.n) { snapshot(); it.n = n; changed(); }
   } else if (it.kind === 'stamp') stampDialog(it, false);
+  else if (it.kind === 'note') openNote(it);
 }
 
 /* ---- right-click menu on anything you've added ---- */
@@ -2266,6 +2293,7 @@ $('#i-dash').onchange = (e) => {
 /* ============================== tools & style ============================== */
 function setTool(t) {
   if (S.editor) commitEditor();
+  if (NOTE) closeNote();
   S.tool = t;
   document.body.className = document.body.className.replace(/\btool-\S+/g, '').trim() +
     ` tool-${t === 'select' || t === 'hand' || t === 'text' || t === 'edittext' ? t : HIDE_SEL[t] ? 'hidesel tool-' + t : 'draw'}`;
@@ -2861,6 +2889,7 @@ function invert([a, b, c, d, e, f]) {
   return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
 }
 function itemOps(it, ctx) {
+  if (it.kind === 'note') return [];                  // comments are saved as PDF annotations (addNoteAnnots)
   const P = PDFLib, ops = [P.pushGraphicsState()];
   if (it.dash && LINE_STYLE_KINDS.has(it.kind)) { const w = it.width || 2; ops.push(P.setDashPattern(it.dash === 'dot' ? [0, w * 2] : [w * 3, w * 2.5], 0)); }
   const turned = (it.rot && ROT_KINDS.has(it.kind)) || (it.prot && PROT_KINDS.has(it.kind));
@@ -3028,8 +3057,9 @@ function itemOps(it, ctx) {
   return ops;
 }
 
-async function buildPdf({ redacted = false } = {}) {
+async function buildPdf({ redacted = false, notes = true } = {}) {
   const P = PDFLib;
+  commitNoteText();
   let doc;
   try { doc = await P.PDFDocument.load(S.baseBytes, { updateMetadata: false }); }
   catch (e) {
@@ -3125,12 +3155,15 @@ async function buildPdf({ redacted = false } = {}) {
   if (!redacted) {
     const info = doc.getInfoDict();
     const keys = Object.keys(usedImages);
-    if ((S.items.length || S.hf) && keys.length) {
+    if ((S.items.some((it) => it.kind !== 'note') || S.hf) && keys.length) {
       const dict = doc.context.obj({});
       for (const k of keys) dict.set(P.PDFName.of(k), doc.context.register(doc.context.stream(dataUrlBytes(usedImages[k]), { Type: 'QuickPDFImage' })));
       doc.catalog.set(P.PDFName.of(META_KEY + 'Images'), doc.context.register(dict));   // not in Info: viewers list Info entries
     }
-    if (S.items.length || S.hf) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: S.items, ...(S.hf ? { hf: S.hf } : {}) })));
+    // comments are real PDF annotations, read back from the page on reopening: not part of our own list
+    const mine = S.items.filter((it) => it.kind !== 'note');
+    if (mine.length || S.hf) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: mine, ...(S.hf ? { hf: S.hf } : {}) })));
+    if (notes) addNoteAnnots(doc, pages);
     return doc.save({ useObjectStreams: false });
   }
   // Redacted copy: build a brand-new document so nothing from the covered areas survives anywhere in the file.
@@ -3158,7 +3191,7 @@ async function rasterPage(i) {        // page + its annotations as one flat imag
   const g = c.getContext('2d');
   await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${pg.w} ${pg.h}">` +
-              hfSvg(S.hf, i, S.pages.length, pg.w, pg.h, true) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
+              hfSvg(S.hf, i, S.pages.length, pg.w, pg.h, true) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' || it.kind === 'note' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
   const hls = S.items.filter((it) => it.page === i && it.kind === 'highlight');
   if (hls.length) {
     g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5;
@@ -3301,12 +3334,15 @@ function renderSettingsStamp() {
 }
 async function openSettings() {
   refreshSigSelect(); renderSettingsStamp();
+  $('#set-author').value = noteAuthor(); $('#set-print-notes').checked = !!loadJson(PRINT_NOTES_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : 'No folders yet: Edge asks before each save';
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
 $('#set-close').onclick = () => $('#dlg-settings').close();
+$('#set-author').addEventListener('input', (e) => { saveJson(AUTHOR_KEY, e.target.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); });
+$('#set-print-notes').onchange = (e) => saveJson(PRINT_NOTES_KEY, e.target.checked);
 $('#set-sig-manage').onclick = () => { $('#dlg-settings').close(); openSigManager(); };
 $('#set-sig-new').onclick = () => { $('#dlg-settings').close(); newSignature(); };
 $('#set-folders').onclick = () => { $('#dlg-settings').close(); openFoldersDialog(false); };
@@ -3329,7 +3365,7 @@ async function saveAs(redacted = false) {
   }, !redacted);
   if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; updateTitle(); markListSaved(); }
   if (ok && redacted) alert('Saved the redacted copy.\n\nEverything under the Whiteout/Redact boxes is permanently removed in that copy ' +
-                            '(those pages are saved as images). Your original file is unchanged.');
+                            '(those pages are saved as images). Comments (sticky notes) are left out of it. Your original file is unchanged.');
 }
 async function writeOut(fn, marksClean = true) {
   if (S.editor) commitEditor();
@@ -3363,7 +3399,7 @@ async function printDoc() {
   let pdf = null;
   const urls = [];
   try {
-    pdf = await S.pdfjs.getDocument(docParams(await buildPdf())).promise;
+    pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }))).promise;
     for (let i = 1; i <= pdf.numPages; i++) {
       busy(true, `Preparing page ${i} of ${pdf.numPages} for print…`);
       const page = await pdf.getPage(i);
@@ -3532,6 +3568,7 @@ const SHAPE_ICONS = {
 };
 const ico16 = (body) => ico(body).replace('width="20" height="20"', 'width="16" height="16"');
 const TOOL_ICONS = {
+  note: ico16('<path d="M4 4h16v11h-8l-5 4.5V15H4z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="11.5" x2="13.5" y2="11.5"/>'),
   select: ico16('<path d="M5 3l14 8-6 1.6L10 19z"/>'),
   hand: ico16('<path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.8-2.4L3.5 14a1.6 1.6 0 0 1 2.5-2l2 2"/>'),
   text: ico16('<polyline points="5,7 5,4 19,4 19,7"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="9" y1="20" x2="15" y2="20"/>'),
@@ -4400,6 +4437,303 @@ function wireHeaderFooter() {
   $('#hf-ok').onclick = () => { hfRead(); if ($('#hf-ok').disabled) return; $('#dlg-hf').close(); hfApply({ ...hfEdit }); };
 }
 
+/* ============================== Comments (sticky notes) ============================== */
+// Real PDF comments (/Text annotations, "sticky notes"), so Adobe, Bluebeam and Edge list them; comments made there
+// come in as notes that can be opened, edited, moved and deleted. On opening they are taken off the pages and
+// shown as notes (it.kind 'note'); on saving they are written back. The author of someone else's note is kept.
+const NOTE_SIZE = 20, AUTHOR_KEY = 'quickpdf.author.v1', AUTHOR_ASKED_KEY = 'quickpdf.authorAsked.v1', PRINT_NOTES_KEY = 'quickpdf.printNotes.v1';
+const SIDE_KEY = 'quickpdf.sideTab.v1';
+const noteAuthor = () => loadJson(AUTHOR_KEY, '') || '';
+const noteCount = () => S.items.filter((it) => it.kind === 'note').length + (S.others || []).length;
+const newNM = () => 'qp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+const apply6 = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+const rgbHex = (c) => '#' + [...c].slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+function pdfDateStr(iso) {                  // D:YYYYMMDDHHmmSS+hh'mm' in this computer's time zone
+  const d = iso && !isNaN(new Date(iso)) ? new Date(iso) : new Date(), p = (n) => String(n).padStart(2, '0');
+  const off = -d.getTimezoneOffset(), a = Math.abs(off);
+  return `D:${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}` +
+         (off ? `${off > 0 ? '+' : '-'}${p(Math.floor(a / 60))}'${p(a % 60)}'` : 'Z');
+}
+function parsePdfDate(s) {
+  const m = /^(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?([Zz+-])?(\d{2})?'?(\d{2})?/.exec(s || '');
+  if (!m) return null;
+  const [, Y, Mo = '01', D = '01', h = '00', mi = '00', se = '00', tz, th = '00', tm = '00'] = m;
+  let t;
+  if (!tz) t = new Date(+Y, +Mo - 1, +D, +h, +mi, +se).getTime();              // no time zone: this computer's
+  else { t = Date.UTC(+Y, +Mo - 1, +D, +h, +mi, +se); if (tz === '+' || tz === '-') t -= (tz === '+' ? 1 : -1) * (+th * 60 + +tm) * 60000; }
+  return isNaN(t) ? null : new Date(t).toISOString();
+}
+const noteWhen = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''; };
+// the note symbol, in a NOTE_SIZE square: a speech balloon with lines of "writing"
+const NOTE_BALLOON = [[2, 2], [18, 2], [18, 14], [9.5, 14], [5, 18.5], [5.5, 14], [2, 14]];
+const NOTE_LINES = [[5, 5.6, 15], [5, 8.4, 15], [5, 11.2, 12]];
+function noteSvg(it) {
+  const k = it.w / NOTE_SIZE, X = (v) => it.x + v * k, Y = (v) => it.y + v * k;
+  return `<g class="note"><path d="M${NOTE_BALLOON.map(([a, b]) => `${X(a)} ${Y(b)}`).join('L')}Z" fill="${esc(it.color || '#ffd200')}" stroke="#3d3300" stroke-width="${1.1 * k}" stroke-linejoin="round"/>` +
+    `<path d="${NOTE_LINES.map(([a, b, c]) => `M${X(a)} ${Y(b)}H${X(c)}`).join('')}" stroke="#3d3300" stroke-width="${0.9 * k}" stroke-linecap="round"/>` +
+    (it.replies?.length ? `<circle cx="${X(18)}" cy="${Y(2.5)}" r="${4 * k}" fill="#1e88e5" stroke="#fff" stroke-width="${0.8 * k}"/><text x="${X(18)}" y="${Y(4.3)}" font-size="${5.2 * k}" font-family="Arial" font-weight="bold" fill="#fff" text-anchor="middle">${it.replies.length}</text>` : '') + '</g>';
+}
+// the same symbol as the annotation's appearance, so every viewer (and printing) draws it alike
+function noteAppearance(doc, color, w, h) {
+  const P = PDFLib, [r, g, b] = hexRgb(color || '#ffd200'), kx = w / NOTE_SIZE, ky = h / NOTE_SIZE, X = (v) => v * kx, Y = (v) => h - v * ky;
+  const ops = [P.pushGraphicsState(), P.setFillingRgbColor(r, g, b), P.setStrokingRgbColor(0.24, 0.2, 0), P.setLineWidth(1.1 * kx),
+    P.setLineJoin(P.LineJoinStyle.Round), P.setLineCap(P.LineCapStyle.Round), P.moveTo(X(2), Y(2))];
+  for (const [a, c] of NOTE_BALLOON.slice(1)) ops.push(P.lineTo(X(a), Y(c)));
+  ops.push(P.closePath(), P.fillAndStroke(), P.setLineWidth(0.9 * kx));
+  for (const [a, c, e] of NOTE_LINES) ops.push(P.moveTo(X(a), Y(c)), P.lineTo(X(e), Y(c)));
+  ops.push(P.stroke(), P.popGraphicsState());
+  return doc.context.register(doc.context.formXObject(ops, { BBox: [0, 0, w, h] }));
+}
+const refId = (ref) => (ref.generationNumber ? `${ref.objectNumber}R${ref.generationNumber}` : `${ref.objectNumber}R`);
+// Read the comments of a document. Sticky notes (and their replies) become notes and are taken out of the file
+// bytes; other people's markups that carry a comment (a highlight with a note…) are listed, read-only.
+async function importComments(pdf, bytes) {
+  const notes = [], others = [], byId = new Map(), replies = [];
+  for (let i = 0; i < pdf.numPages; i++) {
+    const page = await pdf.getPage(i + 1);
+    let annots = [];
+    try { annots = await page.getAnnotations(); } catch (e) { /* ignore */ }
+    const vt = page.getViewport({ scale: 1 }).transform;
+    for (const a of annots) {
+      const text = a.contentsObj?.str || '', author = a.titleObj?.str || '';
+      const made = parsePdfDate(a.creationDate), when = parsePdfDate(a.modificationDate) || made;
+      if (a.subtype === 'Text' && a.id) {
+        if (a.inReplyTo) { replies.push({ id: a.id, to: a.inReplyTo, author, text, date: when, state: a.state || undefined, stateModel: a.stateModel || undefined }); continue; }
+        const [x1, y1] = apply6(vt, a.rect[0], a.rect[1]), [x2, y2] = apply6(vt, a.rect[2], a.rect[3]);
+        const it = { id: 0, page: i, kind: 'note', x: Math.min(x1, x2), y: Math.min(y1, y2), w: NOTE_SIZE, h: NOTE_SIZE,
+                     color: a.color ? rgbHex(a.color) : '#ffd200', text, author, created: made || when, modified: when };
+        if (a.name && a.name !== 'NoIcon') it.icon = a.name;
+        if (Number.isInteger(a.annotationFlags)) it.flags = a.annotationFlags;
+        byId.set(a.id, it); notes.push(it); it._ref = a.id;
+      } else if (text.trim() && !['Popup', 'Link', 'Widget'].includes(a.subtype)) {
+        const [x1, y1] = apply6(vt, a.rect[0], a.rect[3]);
+        others.push({ page: i, x: x1, y: y1, kind: a.subtype, text, author, date: when });
+      }
+    }
+    page.cleanup();
+  }
+  if (!notes.length && !replies.length) return { notes, others };
+  // replies (and replies to replies) go with the note they answer; any other reply stays in the file as it is
+  const replyOf = new Map(replies.map((r) => [r.id, r])), strip = new Set(byId.keys());
+  for (const r of replies) {
+    let to = r.to, guard = 0;
+    while (replyOf.has(to) && guard++ < 50) to = replyOf.get(to).to;
+    const parent = byId.get(to);
+    if (!parent) continue;
+    (parent.replies ||= []).push({ author: r.author, text: r.text, date: r.date, ...(r.state ? { state: r.state, stateModel: r.stateModel } : {}) });
+    strip.add(r.id);
+  }
+  for (const n of notes) n.replies?.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  // take them out of the file (with their pop-up windows), keeping each note's name so other programs recognise it
+  const P = PDFLib, doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
+  for (const page of doc.getPages()) {
+    const arr = page.node.lookup(P.PDFName.of('Annots'));
+    if (!(arr instanceof P.PDFArray)) continue;
+    const keep = [];
+    for (let k = 0; k < arr.size(); k++) {
+      const ref = arr.get(k), dict = doc.context.lookup(ref);
+      let drop = ref instanceof P.PDFRef && strip.has(refId(ref));
+      if (dict instanceof P.PDFDict) {
+        if (drop) {
+          const nm = dict.lookup(P.PDFName.of('NM')), n = ref instanceof P.PDFRef && byId.get(refId(ref));
+          if (n && nm && nm.decodeText) n.nm = nm.decodeText();
+        } else if (dict.get(P.PDFName.of('Subtype'))?.toString() === '/Popup') {
+          const par = dict.get(P.PDFName.of('Parent'));
+          drop = par instanceof P.PDFRef && strip.has(refId(par));
+        }
+      }
+      if (drop) { if (ref instanceof P.PDFRef) doc.context.delete(ref); } else keep.push(ref);
+    }
+    page.node.set(P.PDFName.of('Annots'), doc.context.obj(keep));
+  }
+  for (const n of notes) delete n._ref;
+  return { notes, others, bytes: await doc.save({ useObjectStreams: false }) };
+}
+// write the notes into the saved file as PDF comments (with replies as replies)
+function addNoteAnnots(doc, pages) {
+  const P = PDFLib, seen = new Set(), txt = (t) => P.PDFHexString.fromText(t || '');
+  for (const it of S.items) {
+    if (it.kind !== 'note' || !pages[it.page] || !S.pages[it.page]) continue;
+    const page = pages[it.page], m = invert(S.pages[it.page].transform);
+    const [ax, ay] = apply6(m, it.x, it.y), [bx, by] = apply6(m, it.x + it.w, it.y + it.h);
+    const rect = [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
+    let nm = it.nm || newNM();
+    if (seen.has(nm)) nm = newNM();
+    seen.add(nm);
+    const ref = doc.context.register(doc.context.obj({
+      Type: 'Annot', Subtype: 'Text', Rect: rect, Contents: txt(it.text), T: txt(it.author), NM: txt(nm),
+      ...(it.modified ? { M: P.PDFString.of(pdfDateStr(it.modified)) } : {}),          // a comment without dates stays without
+      ...(it.created || it.modified ? { CreationDate: P.PDFString.of(pdfDateStr(it.created || it.modified)) } : {}),
+      Name: it.icon || 'Comment', C: hexRgb(it.color || '#ffd200'), F: it.flags ?? 28, Open: false, P: page.ref,
+      AP: { N: noteAppearance(doc, it.color, rect[2] - rect[0], rect[3] - rect[1]) },
+    }));
+    const pop = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Popup', Rect: [rect[2], rect[3] - 110, rect[2] + 200, rect[3]], Parent: ref, Open: false, F: 28 }));
+    doc.context.lookup(ref).set(P.PDFName.of('Popup'), pop);
+    page.node.addAnnot(ref); page.node.addAnnot(pop);
+    for (const r of it.replies || []) {
+      const rd = { Type: 'Annot', Subtype: 'Text', Rect: rect, Contents: txt(r.text), T: txt(r.author), NM: txt(newNM()), IRT: ref,
+                   ...(r.date ? { M: P.PDFString.of(pdfDateStr(r.date)) } : {}), Name: 'Comment', F: 28, Open: false, P: page.ref };
+      if (r.state) Object.assign(rd, { State: txt(r.state), StateModel: txt(r.stateModel || 'Review') });
+      page.node.addAnnot(doc.context.register(doc.context.obj(rd)));
+    }
+  }
+}
+
+// ---- placing and the note window ----
+let NOTE = null;                // { it, isNew, before }
+function placeNote(pg, x, y) {
+  let author = noteAuthor();
+  if (!author && !loadJson(AUTHOR_ASKED_KEY, false)) {
+    author = (prompt('Your name, shown as the author of your comments (you can change it in ⚙ Settings):', '') || '').trim();
+    saveJson(AUTHOR_KEY, author); saveJson(AUTHOR_ASKED_KEY, true);
+  }
+  const before = JSON.stringify(S.items), now = new Date().toISOString();
+  const it = { id: S.nextId++, page: pg.index, kind: 'note', x: clamp(x - 4, 0, pg.w - NOTE_SIZE), y: clamp(y - NOTE_SIZE + 4, 0, pg.h - NOTE_SIZE),
+               w: NOTE_SIZE, h: NOTE_SIZE, color: S.colors.note || '#ffd200', text: '', author, created: now, modified: now, nm: newNM() };
+  S.items.push(it);
+  S.selected = new Set([it.id]);
+  renderAllAnnots();
+  openNote(it, true, before);
+}
+function openNote(it, isNew = false, before = null) {
+  if (NOTE) closeNote();
+  if (!S.items.includes(it)) return;
+  NOTE = { it, isNew, before: before || JSON.stringify(S.items) };
+  const pop = $('#note-pop');
+  $('#np-who').textContent = it.author || 'No name';
+  $('#np-when').textContent = noteWhen(it.modified || it.created);
+  $('#np-when').title = it.created && it.created !== it.modified ? `Made ${noteWhen(it.created)}, last changed ${noteWhen(it.modified)}` : '';
+  $('#np-replies').innerHTML = (it.replies || []).map((r) => `<div class="np-reply"><div class="np-rh"><b>${esc(r.author || 'No name')}</b> <span>${esc(noteWhen(r.date))}</span></div>` +
+    `<div>${r.state ? `<i>Set status: ${esc(r.state)}</i>` : esc(r.text).replace(/\n/g, '<br>')}</div></div>`).join('');
+  $('#np-replies').style.display = it.replies?.length ? '' : 'none';
+  $('#np-text').value = it.text || '';
+  pop.classList.add('open');
+  placeNotePop();
+  const ta = $('#np-text');
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  S.selected = new Set([it.id]);
+  renderAllAnnots();
+}
+function placeNotePop() {
+  if (!NOTE) return;
+  const it = NOTE.it, pg = S.pages[it.page], pop = $('#note-pop');
+  if (!pg) return;
+  const r = pg.el.getBoundingClientRect(), sc = r.width / pg.w, pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = r.left + (it.x + it.w) * sc + 10, top = r.top + it.y * sc - 6;
+  if (left + pw > window.innerWidth - 8) left = r.left + it.x * sc - pw - 10;          // no room on the right: open to the left
+  pop.style.left = clamp(left, 8, window.innerWidth - pw - 8) + 'px';
+  pop.style.top = clamp(top, 8, window.innerHeight - ph - 8) + 'px';
+}
+// put what's typed into the note (saving while the window is open)
+function commitNoteText() {
+  if (!NOTE) return;
+  const it = NOTE.it, t = $('#np-text').value;
+  if (t === (it.text || '') || !t.trim()) return;
+  if (!NOTE.isNew) pushBefore(NOTE.before);
+  else { pushBefore(NOTE.before); NOTE.isNew = false; }
+  it.text = t; it.modified = new Date().toISOString();
+  NOTE.before = JSON.stringify(S.items);
+  S.dirty = true; updateTitle();
+}
+function closeNote(discard = false) {
+  if (!NOTE) return;
+  const { it, isNew } = NOTE;
+  $('#note-pop').classList.remove('open');
+  if (discard) { NOTE = null; return; }
+  const t = $('#np-text').value;
+  if (isNew && !t.trim()) {                        // a new note left empty: it goes
+    NOTE = null;
+    S.items = S.items.filter((i) => i !== it); S.selected.delete(it.id);
+    renderAllAnnots(); return;
+  }
+  commitNoteText();
+  NOTE = null;
+  changed();
+}
+function deleteNote() {
+  if (!NOTE) return;
+  const { it, isNew, before } = NOTE;
+  NOTE = null;
+  $('#note-pop').classList.remove('open');
+  if (!isNew) pushBefore(before);
+  S.items = S.items.filter((i) => i !== it); S.selected.delete(it.id);
+  if (isNew) renderAllAnnots(); else { changed(); status('Comment deleted. Ctrl+Z brings it back.', 4000); }
+}
+$('#np-text').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); closeNote(); viewer.focus({ preventScroll: true }); }
+});
+$('#np-close').onclick = () => closeNote();
+$('#np-del').onclick = deleteNote;
+// a click anywhere else closes the note (with the Comment tool, that click doesn't also add a new one)
+document.addEventListener('pointerdown', (e) => {
+  if (!NOTE || $('#note-pop').contains(e.target)) return;
+  closeNote();
+  if (S.tool === 'note' && viewer.contains(e.target)) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+viewer.addEventListener('scroll', () => placeNotePop(), { passive: true });
+window.addEventListener('resize', () => placeNotePop());
+
+// ---- the Comments panel (beside the page previews) ----
+function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : 'pages'; }
+function setSideTab(t) {
+  document.body.classList.toggle('side-notes', t === 'notes');
+  document.querySelectorAll('#side-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.side === t));
+  saveJson(SIDE_KEY, t);
+  if (t === 'notes') renderNotesList(); else { navCur = -1; updatePageLabel(); pumpThumbs(); }
+  scheduleRender(30);
+  placeNotePop();
+}
+const OTHER_NAMES = { Highlight: 'Highlight', Underline: 'Underline', StrikeOut: 'Strikethrough', Squiggly: 'Squiggly underline', FreeText: 'Text box',
+  Square: 'Box', Circle: 'Circle', Line: 'Line', Polygon: 'Shape', PolyLine: 'Lines', Ink: 'Pen', Stamp: 'Stamp', Caret: 'Insert mark', FileAttachment: 'Attachment', Sound: 'Sound' };
+function renderNotesList() {
+  const n = noteCount();
+  $('#notes-count').textContent = n ? n : '';
+  if (sideTab() !== 'notes' || !S.pdf) return;
+  const notes = S.items.filter((it) => it.kind === 'note'), others = S.others || [];
+  const all = [...notes.map((it) => ({ it, page: it.page, y: it.y, x: it.x })), ...others.map((o, i) => ({ o, i, page: o.page, y: o.y, x: o.x }))]
+    .sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
+  let html = '', last = -1;
+  for (const e of all) {
+    if (e.page !== last) { html += `<div class="nl-page">Page ${e.page + 1}</div>`; last = e.page; }
+    if (e.it) {
+      const it = e.it, sel = S.selected.has(it.id) ? ' on' : '';
+      html += `<button class="nl-item${sel}" data-id="${it.id}"><span class="nl-dot" style="background:${esc(it.color || '#ffd200')}"></span>` +
+        `<span class="nl-head"><b>${esc(it.author || 'No name')}</b><span>${esc(noteWhen(it.modified || it.created))}</span></span>` +
+        `<span class="nl-text">${esc(it.text || '(empty)')}</span>${it.replies?.length ? `<span class="nl-rep">${it.replies.length} repl${it.replies.length === 1 ? 'y' : 'ies'}</span>` : ''}</button>`;
+    } else {
+      const o = e.o;
+      html += `<button class="nl-item nl-other" data-other="${e.i}" title="A comment on a markup made in another program: shown here to read, not changed by QuickPDF">` +
+        `<span class="nl-dot nl-odot"></span><span class="nl-head"><b>${esc(o.author || 'No name')}</b><span>${esc([OTHER_NAMES[o.kind] || o.kind, noteWhen(o.date)].filter(Boolean).join(' · '))}</span></span>` +
+        `<span class="nl-text">${esc(o.text)}</span></button>`;
+    }
+  }
+  $('#notes-list').innerHTML = html || `<div class="nl-empty">No comments yet.<br><br>Press <b>O</b> (or Comment in the toolbar) and click the page to add one.</div>`;
+}
+function scrollToSpot(pi, x, y) {
+  const pg = S.pages[pi];
+  if (!pg) return;
+  const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
+  viewer.scrollTop += r.top + y * sc - v.top - v.height / 3;
+  const dx = r.left + x * sc - v.left;
+  if (dx < 40 || dx > v.width - 300) viewer.scrollLeft += dx - v.width / 3;
+}
+$('#notes-list').addEventListener('click', (e) => {
+  const b = e.target.closest('.nl-item');
+  if (!b) return;
+  if (b.dataset.id) {
+    const it = S.items.find((i) => i.id === +b.dataset.id);
+    if (!it) return;
+    if (S.tool !== 'select' && S.tool !== 'note') setTool('select');
+    scrollToSpot(it.page, it.x, it.y);
+    requestAnimationFrame(() => openNote(it));
+  } else {
+    const o = (S.others || [])[+b.dataset.other];
+    if (o) scrollToSpot(o.page, o.x, o.y);
+  }
+});
+$('#side-tabs').onclick = (e) => { const b = e.target.closest('[data-side]'); if (b) setSideTab(b.dataset.side); };
+if (loadJson(SIDE_KEY, 'pages') === 'notes') setSideTab('notes');
+
 /* ============================== toolbar wiring ============================== */
 // Full labels when the toolbar fits on one row on this computer (its fonts, zoom and window), otherwise icons only.
 function fitToolbar() {
@@ -4432,7 +4766,7 @@ function buildToolbar() {
     : id === 'hide'
     ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
       `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
-    : `<button class="btn" data-tool="${id}" title=""${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
+    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
     for (const k in DROPS) if (e.target.closest('#b-' + k)) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleDropMenu(k); return; }
@@ -4646,7 +4980,8 @@ function closeDocument() {                    // the last tab was closed: back t
   if (S.editor) commitEditor();
   thumbObserver?.disconnect(); thumbQueue.clear(); thumbsEl.innerHTML = ''; textQueue.clear();
   if (S.pdf) closeDoc(S.pdf);
-  Object.assign(S, { pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], undo: [], redo: [],
+  if (NOTE) closeNote(true);
+  Object.assign(S, { pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
   document.body.classList.remove('thumbs-on');
