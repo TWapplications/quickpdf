@@ -1212,6 +1212,7 @@ function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
 function undo() {
   if (S.editor) commitEditor();
   if (!S.undo.length) return;
+  if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
   S.redo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.undo.pop());
   S.selected = new Set([...S.selected].filter((id) => S.items.some((i) => i.id === id)));
@@ -1219,14 +1220,23 @@ function undo() {
 }
 function redo() {
   if (!S.redo.length) return;
+  if (typeof S.redo.at(-1) === 'object') { restoreDocState(S.redo.pop(), S.undo); return; }
   S.undo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.redo.pop());
   changed();
 }
+// Save / Save as / Print while the Pages view is open: apply the page changes first
+for (const id of ['#b-save', '#b-saveas', '#b-print']) {
+  document.querySelector(id)?.addEventListener('click', async (e) => {
+    if (!ORG.on) return;
+    e.stopImmediatePropagation();
+    if (await applyOrganizer()) $(id).click();
+  }, true);
+}
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
@@ -2446,7 +2456,7 @@ function stampCreatorUpdate() {
   c.sigScale = +$('#sn-sigsize').value / 100;
   c.rot = +$('#sn-rot').value; c.tilt = +$('#sn-tilt').value; c.font = $('#sn-font').value;
   c.spacing = +$('#sn-spacing').value / 100; c.ink = +$('#sn-ink').value / 100;
-  $('#sn-rot-val').textContent = (c.rot > 0 ? '+' : '') + c.rot + '°';
+  if (document.activeElement !== $('#sn-rot-num')) $('#sn-rot-num').value = c.rot;
   $('#sn-spacing-val').textContent = c.spacing ? '+' + Math.round(c.spacing * 100) + '%' : 'Normal';
   $('#sn-ink-val').textContent = c.ink >= 1 ? 'Solid' : Math.round(c.ink * 100) + '%';
   $('#sn-sigsize-row').classList.toggle('off', !c.sigLine);
@@ -2470,7 +2480,13 @@ function stampCreatorUpdate() {
   $('#sn-preview').innerHTML = stampPreviewSvg({ ...c, main: c.main || 'WORDING' }, 0, 0, true, designH(c) * 4 / 3);   // true size: 1 pt = 4/3 screen px
 }
 let snSizeTouched = false;
-$('#stamp-new-form').addEventListener('input', (e) => { if (e.target.id === 'sn-size') snSizeTouched = true; stampCreatorUpdate(); });
+$('#stamp-new-form').addEventListener('input', (e) => {
+  if (e.target.id === 'sn-size') snSizeTouched = true;
+  if (e.target.id === 'sn-rot-num') { const v = Math.round(+e.target.value); if (!Number.isFinite(v) || e.target.value === '') return; $('#sn-rot').value = clamp(v, -180, 180); }
+  stampCreatorUpdate();
+});
+$('#sn-rot-num').addEventListener('change', (e) => { e.target.value = $('#sn-rot').value; });
+$('#sn-rot-0').onclick = () => { $('#sn-rot').value = 0; $('#sn-rot-num').value = 0; stampCreatorUpdate(); };
 $('#sn-colors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.color = b.dataset.c; stampCreatorUpdate(); } };
 $('#sn-dcolors').innerHTML = '<button type="button" class="same" data-c="" title="Same colour as the stamp">Same</button>' +
   STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('sn-dcolor-any');
@@ -3355,6 +3371,7 @@ window.addEventListener('drop', async (e) => {
   if (document.querySelector('dialog[open]')) return;
   const items = [...(e.dataTransfer?.items || [])].filter((i) => i.kind === 'file');
   if (!items.length) return;
+  if (ORG.on) { orgInsertFiles(items.map((i) => i.getAsFile()).filter(Boolean), orgGapAt(e.clientX, e.clientY)[0]); return; }
   // read every handle before awaiting anything: the drop data is gone after the first await
   const pending = items.map((item) => [item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null), item.getAsFile()]);
   const entries = [];
@@ -3372,6 +3389,7 @@ window.addEventListener('beforeunload', (e) => { if (S.dirty && !S.restarting) {
 
 /* ============================== keyboard ============================== */
 window.addEventListener('keydown', (e) => {
+  if (ORG.on) { organizerKey(e); return; }
   const tag = e.target.tagName;
   const typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || document.querySelector('dialog[open]');
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
@@ -3530,6 +3548,408 @@ document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#shapes
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#shapes-menu').classList.contains('open')) { closeShapesMenu(); e.stopImmediatePropagation(); } }, true);
 window.addEventListener('blur', closeShapesMenu);
 
+/* ============================== Pages: sort, add and remove pages ============================== */
+// A grid of every page. Nothing changes in the document until Done: then the clean copy of the PDF
+// (S.baseBytes) is rebuilt in the new order and the annotations move with their pages.
+// Entries: { id, src: 'doc' | 'ext' | 'blank', i (page in its file), ext (key of an inserted PDF), w, h }
+const ORG = { on: false, list: [], start: '', sel: new Set(), anchor: null, undo: [], redo: [], ext: new Map(), size: 150, drag: null, thumbs: new Map(), queue: [], busy: false, obs: null };
+const ORG_SIZE_KEY = 'quickpdf.orgSize.v1';
+let orgUid = 1;
+const orgSig = (l) => JSON.stringify(l.map((e) => [e.src, e.i, e.ext, e.w, e.h]));
+const orgEl = () => $('#organizer');
+function openOrganizer() {
+  if (!S.pdf) { status('Open a PDF first.', 3000); return; }
+  if (S.editor) commitEditor();
+  closeCtx?.();
+  ORG.list = S.pages.map((pg) => ({ id: orgUid++, src: 'doc', i: pg.index, w: pg.w, h: pg.h }));
+  ORG.start = orgSig(ORG.list);
+  Object.assign(ORG, { on: true, sel: new Set(), anchor: null, undo: [], redo: [], ext: new Map(), drag: null });
+  ORG.thumbs.clear();
+  ORG.size = clamp(+localStorage.getItem(ORG_SIZE_KEY) || 150, 90, 300);
+  $('#org-size').value = ORG.size;
+  orgEl().classList.add('on');
+  document.body.classList.add('organizing');
+  const cur = currentPage();
+  renderOrg();
+  const card = $('#org-grid').children[cur];
+  if (card) { ORG.sel = new Set([ORG.list[cur].id]); ORG.anchor = ORG.list[cur].id; markOrgSel(); card.scrollIntoView({ block: 'center' }); }
+  status('Drag pages to put them in order. Click to select (Ctrl or Shift for several), Del removes, Done applies.', 8000);
+}
+function closeOrganizer() {
+  ORG.on = false; ORG.drag = null;
+  ORG.obs?.disconnect(); ORG.queue = [];
+  orgEl().classList.remove('on');
+  document.body.classList.remove('organizing');
+  for (const x of ORG.ext.values()) closeDoc(x.pdf);
+  ORG.ext.clear(); ORG.thumbs.clear();
+  $('#org-grid').innerHTML = '';
+  viewer.focus({ preventScroll: true });
+}
+function cancelOrganizer() {
+  if (orgSig(ORG.list) !== ORG.start && !confirm('Leave without changing the pages?')) return;
+  closeOrganizer();
+  status('Pages not changed.', 3000);
+}
+function orgSnap() { ORG.undo.push(ORG.list.map((e) => ({ ...e }))); ORG.redo = []; if (ORG.undo.length > 100) ORG.undo.shift(); }
+function orgUndo(redo = false) {
+  const from = redo ? ORG.redo : ORG.undo, to = redo ? ORG.undo : ORG.redo;
+  if (!from.length) return;
+  to.push(ORG.list); ORG.list = from.pop();
+  ORG.sel = new Set([...ORG.sel].filter((id) => ORG.list.some((e) => e.id === id)));
+  renderOrg();
+}
+const orgKey = (e) => (e.src === 'doc' ? 'd' + e.i : e.src === 'ext' ? `x${e.ext}:${e.i}` : `b${e.w}x${e.h}`);
+function orgTitle(e) {
+  if (e.src === 'doc') return `Page ${e.i + 1} of this file`;
+  if (e.src === 'ext') return `Page ${e.i + 1} of ${ORG.ext.get(e.ext)?.name || 'another file'}`;
+  return 'Blank page';
+}
+function renderOrg() {
+  const grid = $('#org-grid'), z = ORG.size;
+  ORG.obs?.disconnect();
+  grid.style.setProperty('--org-w', z + 'px');
+  grid.innerHTML = ORG.list.map((e, n) => {
+    const h = Math.round(z * Math.min(e.h / e.w, 1.6));
+    const tag = e.src === 'ext' ? `<span class="org-tag" title="${esc(orgTitle(e))}">+ ${esc(ORG.ext.get(e.ext)?.name.replace(/\.pdf$/i, '') || 'added')}</span>`
+              : e.src === 'blank' ? '<span class="org-tag">Blank</span>' : '';
+    return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` +
+      `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
+      `<div class="org-foot"><span class="org-n">${n + 1}</span>` +
+      `<button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">🗑</button></div></div>`;
+  }).join('');
+  ORG.obs = new IntersectionObserver((ents) => {
+    for (const en of ents) if (en.isIntersecting) { ORG.queue.push(en.target); ORG.obs.unobserve(en.target); }
+    pumpOrg();
+  }, { root: $('#org-scroll'), rootMargin: '300px 0px' });
+  for (const c of grid.children) ORG.obs.observe(c);
+  updateOrgBar();
+}
+function markOrgSel() {
+  for (const c of $('#org-grid').children) c.classList.toggle('sel', ORG.sel.has(+c.dataset.id));
+  updateOrgBar();
+}
+function updateOrgBar() {
+  const n = ORG.list.length, s = ORG.sel.size;
+  $('#org-count').textContent = `${n} page${n === 1 ? '' : 's'}` + (s ? ` · ${s} selected` : '');
+  $('#org-del').disabled = $('#org-dup').disabled = !s;
+  $('#org-undo').disabled = !ORG.undo.length; $('#org-redo').disabled = !ORG.redo.length;
+}
+// page pictures, a few at a time, with the annotations drawn on top
+async function pumpOrg() {
+  if (ORG.busy) return;
+  ORG.busy = true;
+  try {
+    while (ORG.on && ORG.queue.length) {
+      const card = ORG.queue.shift();
+      if (!card.isConnected) continue;
+      const e = ORG.list.find((x) => x.id === +card.dataset.id), pv = card.querySelector('.org-pv');
+      if (!e || pv.querySelector('canvas')) continue;
+      const dpr = window.devicePixelRatio || 1, wpx = Math.round(ORG.size * dpr), key = orgKey(e) + '@' + wpx;
+      let src = ORG.thumbs.get(key);
+      if (!src) {
+        src = document.createElement('canvas');
+        if (e.src === 'blank') { src.width = wpx; src.height = Math.round(wpx * e.h / e.w); const g = src.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, src.width, src.height); }
+        else {
+          const proxy = e.src === 'doc' ? S.pages[e.i]?.proxy : await ORG.ext.get(e.ext)?.pdf.getPage(e.i + 1);
+          if (!proxy) continue;
+          const vp = proxy.getViewport({ scale: wpx / e.w });
+          src.width = Math.max(1, Math.floor(vp.width)); src.height = Math.max(1, Math.floor(vp.height));
+          try { await proxy.render({ canvasContext: src.getContext('2d'), viewport: vp }).promise; } catch (err) { continue; }
+        }
+        ORG.thumbs.set(key, src);
+      }
+      if (!ORG.on || !card.isConnected) continue;
+      const c = document.createElement('canvas');                    // a copy: one page can be shown twice
+      c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0);
+      pv.prepend(c);
+      if (e.src === 'doc') {
+        const its = S.items.filter((it) => it.page === e.i);
+        if (its.length) pv.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none">` +
+          its.filter((it) => it.kind === 'highlight' || it.hl).map((it) => itemSvg(it, 1, true)).join('') +
+          its.filter((it) => !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('') + '</svg>');
+      }
+      await sleep(0);
+    }
+  } finally { ORG.busy = false; }
+}
+// where new pages go: after the last selected page, else at the end
+const orgInsertAt = () => { let at = -1; ORG.list.forEach((e, n) => { if (ORG.sel.has(e.id)) at = n; }); return at < 0 ? ORG.list.length : at + 1; };
+function orgAddBlank() {
+  const at = orgInsertAt(), near = ORG.list[at - 1] || ORG.list[at] || { w: 612, h: 792 };
+  orgSnap();
+  const e = { id: orgUid++, src: 'blank', w: near.w, h: near.h };
+  ORG.list.splice(at, 0, e);
+  ORG.sel = new Set([e.id]); ORG.anchor = e.id;
+  renderOrg(); orgScrollTo(e.id);
+}
+function orgDelete() {
+  if (!ORG.sel.size) return;
+  if (ORG.sel.size >= ORG.list.length) { alert('A PDF needs at least one page, so the last page can\'t be removed.'); return; }
+  orgSnap();
+  const first = ORG.list.findIndex((e) => ORG.sel.has(e.id));
+  ORG.list = ORG.list.filter((e) => !ORG.sel.has(e.id));
+  const next = ORG.list[Math.min(first, ORG.list.length - 1)];
+  ORG.sel = new Set(next ? [next.id] : []); ORG.anchor = next?.id ?? null;
+  renderOrg();
+}
+function orgDuplicate() {
+  if (!ORG.sel.size) return;
+  orgSnap();
+  const picked = ORG.list.filter((e) => ORG.sel.has(e.id)), at = orgInsertAt();
+  const copies = picked.map((e) => ({ ...e, id: orgUid++ }));
+  ORG.list.splice(at, 0, ...copies);
+  ORG.sel = new Set(copies.map((e) => e.id));
+  renderOrg(); orgScrollTo(copies[0].id);
+}
+function orgScrollTo(id) { $(`#org-grid [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }); }
+// Pages from other PDFs: from the button, or dropped onto the grid from Explorer
+async function orgInsertFiles(files, at = orgInsertAt()) {
+  const added = [];
+  busy(true, 'Adding pages…');
+  try {
+    for (const f of files) {
+      if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') continue;
+      try {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
+        const key = String(orgUid++);
+        ORG.ext.set(key, { name: f.name, bytes, pdf });
+        for (let i = 0; i < pdf.numPages; i++) {
+          const vp = (await pdf.getPage(i + 1)).getViewport({ scale: 1 });
+          added.push({ id: orgUid++, src: 'ext', ext: key, i, w: vp.width, h: vp.height });
+        }
+      } catch (e) { alert(`Could not add ${f.name}:\n${e.name === 'PasswordException' ? 'it is password protected' : e.message}`); }
+    }
+  } finally { busy(false); }
+  if (!added.length) return;
+  orgSnap();
+  ORG.list.splice(at, 0, ...added);
+  ORG.sel = new Set(added.map((e) => e.id)); ORG.anchor = added[0].id;
+  renderOrg(); orgScrollTo(added[0].id);
+  status(`Added ${added.length} page${added.length === 1 ? '' : 's'}. Drag them where you want them, then press Done.`, 6000);
+}
+async function orgPickFiles() {
+  if ('showOpenFilePicker' in window) {
+    try {
+      const hs = await window.showOpenFilePicker({ id: 'quickpdf-insert', multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      orgInsertFiles(await Promise.all(hs.map((h) => h.getFile())));
+    } catch (e) { if (e.name !== 'AbortError') console.warn(e); }
+    return;
+  }
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'application/pdf,.pdf'; inp.multiple = true;
+  inp.onchange = () => orgInsertFiles([...inp.files]);
+  inp.click();
+}
+// the gap under the pointer: [index to insert at, x, y, height] of the marker
+function orgGapAt(cx, cy) {
+  const cards = [...$('#org-grid').children];
+  if (!cards.length) return [0, 0, 0, 0];
+  let best = null;
+  cards.forEach((c, n) => {
+    const r = c.getBoundingClientRect();
+    if (cy < r.top - 14 || cy > r.bottom + 14) return;            // on this row
+    const before = cx < r.left + r.width / 2, d = Math.abs(cx - (before ? r.left : r.right));
+    if (!best || d < best.d) best = { d, at: before ? n : n + 1, x: before ? r.left - 6 : r.right + 6, y: r.top, h: r.height };
+  });
+  if (!best) {                                                    // above or below everything
+    const first = cards[0].getBoundingClientRect(), last = cards[cards.length - 1].getBoundingClientRect();
+    return cy < first.top ? [0, first.left - 6, first.top, first.height] : [cards.length, last.right + 6, last.top, last.height];
+  }
+  return [best.at, best.x, best.y, best.h];
+}
+function orgShowGap(cx, cy) {
+  const [at, x, y, h] = orgGapAt(cx, cy), m = $('#org-gap'), host = $('#org-scroll').getBoundingClientRect();
+  m.style.display = 'block'; m.style.left = x - host.left - 2 + 'px'; m.style.top = y - host.top + $('#org-scroll').scrollTop + 'px'; m.style.height = h + 'px';
+  return at;
+}
+function orgMoveSelected(at) {
+  const moving = ORG.list.filter((e) => ORG.sel.has(e.id));
+  const before = ORG.list.slice(0, at).filter((e) => !ORG.sel.has(e.id)).length;
+  const rest = ORG.list.filter((e) => !ORG.sel.has(e.id));
+  const next = [...rest.slice(0, before), ...moving, ...rest.slice(before)];
+  if (orgSig(next) === orgSig(ORG.list) && next.every((e, n) => e.id === ORG.list[n].id)) return false;
+  orgSnap();
+  ORG.list = next;
+  renderOrg();
+  return true;
+}
+function wireOrganizer() {
+  const grid = $('#org-grid'), scroller = $('#org-scroll');
+  grid.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    const card = ev.target.closest('.org-card');
+    if (!card) return;
+    const id = +card.dataset.id, a = ev.target.closest('[data-a]')?.dataset.a;
+    if (a) {                                                       // the little buttons act on that page
+      ev.preventDefault();
+      if (!ORG.sel.has(id)) ORG.sel = new Set([id]);
+      if (a === 'del') orgDelete(); else orgDuplicate();
+      return;
+    }
+    ev.preventDefault();
+    if (ev.shiftKey && ORG.anchor != null) {
+      const i1 = ORG.list.findIndex((e) => e.id === ORG.anchor), i2 = ORG.list.findIndex((e) => e.id === id);
+      const [lo, hi] = i1 < i2 ? [i1, i2] : [i2, i1];
+      ORG.sel = new Set(ORG.list.slice(lo, hi + 1).map((e) => e.id));
+    } else if (ev.ctrlKey || ev.metaKey) {
+      ORG.sel.has(id) ? ORG.sel.delete(id) : ORG.sel.add(id); ORG.anchor = id;
+    } else if (!ORG.sel.has(id)) { ORG.sel = new Set([id]); ORG.anchor = id; }
+    else ORG.pendingSingle = id;                                   // click (no drag) on a selected page: just that one
+    markOrgSel();
+    ORG.drag = { x: ev.clientX, y: ev.clientY, on: false, id };
+    grid.setPointerCapture(ev.pointerId);
+  });
+  grid.addEventListener('pointermove', (ev) => {
+    const d = ORG.drag;
+    if (!d) return;
+    if (!d.on && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 6) return;
+    if (!d.on) {
+      d.on = true; ORG.pendingSingle = null;
+      const g = $('#org-ghost'), n = ORG.sel.size, src = $(`#org-grid [data-id="${d.id}"] canvas`);
+      g.innerHTML = (src ? `<img src="${src.toDataURL()}">` : '') + (n > 1 ? `<span>${n} pages</span>` : '');
+      g.style.display = 'block';
+      for (const c of grid.children) if (ORG.sel.has(+c.dataset.id)) c.classList.add('moving');
+    }
+    const g = $('#org-ghost');
+    g.style.left = ev.clientX + 12 + 'px'; g.style.top = ev.clientY + 12 + 'px';
+    d.at = orgShowGap(ev.clientX, ev.clientY);
+    const r = scroller.getBoundingClientRect();                    // near the top or bottom: scroll
+    d.scroll = ev.clientY < r.top + 50 ? -1 : ev.clientY > r.bottom - 50 ? 1 : 0;
+    d.cx = ev.clientX; d.cy = ev.clientY;
+    if (d.scroll && !d.timer) d.timer = setInterval(() => { if (!ORG.drag?.scroll) return; scroller.scrollTop += ORG.drag.scroll * 18; ORG.drag.at = orgShowGap(ORG.drag.cx, ORG.drag.cy); }, 30);
+  });
+  const end = (ev) => {
+    const d = ORG.drag;
+    ORG.drag = null;
+    if (!d) return;
+    clearInterval(d.timer);
+    $('#org-ghost').style.display = 'none'; $('#org-gap').style.display = 'none';
+    for (const c of grid.children) c.classList.remove('moving');
+    if (d.on && ev.type === 'pointerup' && d.at != null) orgMoveSelected(d.at);
+    else if (!d.on && ORG.pendingSingle != null) { ORG.sel = new Set([ORG.pendingSingle]); ORG.anchor = ORG.pendingSingle; markOrgSel(); }
+    ORG.pendingSingle = null;
+  };
+  grid.addEventListener('pointerup', end);
+  grid.addEventListener('pointercancel', end);
+  grid.addEventListener('dblclick', (ev) => {                      // open that page
+    const card = ev.target.closest('.org-card');
+    if (!card || ev.target.closest('[data-a]')) return;
+    const n = [...grid.children].indexOf(card);
+    if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); goToPage(n); }
+  });
+  scroller.addEventListener('pointerdown', (ev) => { if (ev.target === scroller || ev.target === grid) { ORG.sel.clear(); markOrgSel(); } });
+  $('#org-blank').onclick = orgAddBlank;
+  $('#org-insert').onclick = orgPickFiles;
+  $('#org-dup').onclick = orgDuplicate;
+  $('#org-del').onclick = orgDelete;
+  $('#org-undo').onclick = () => orgUndo();
+  $('#org-redo').onclick = () => orgUndo(true);
+  $('#org-cancel').onclick = cancelOrganizer;
+  $('#org-done').onclick = applyOrganizer;
+  $('#org-size').oninput = (e) => { ORG.size = +e.target.value; try { localStorage.setItem(ORG_SIZE_KEY, ORG.size); } catch (er) { /* ignore */ } renderOrg(); };
+  $('#b-pages').onclick = () => (ORG.on ? applyOrganizer() : openOrganizer());
+}
+function organizerKey(e) {                     // keys while the Pages view is open
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.id !== 'org-size') return;
+  if (mod && k === 'z') { e.preventDefault(); orgUndo(e.shiftKey); return; }
+  if (mod && k === 'y') { e.preventDefault(); orgUndo(true); return; }
+  if (mod && k === 'a') { e.preventDefault(); ORG.sel = new Set(ORG.list.map((x) => x.id)); markOrgSel(); return; }
+  if (mod && k === 'd') { e.preventDefault(); orgDuplicate(); return; }
+  if (mod && k === 's') { e.preventDefault(); applyOrganizer().then((ok) => ok && (e.shiftKey ? saveAs() : save())); return; }
+  if (mod && k === 'o') { e.preventDefault(); orgPickFiles(); return; }
+  if (mod) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); orgDelete(); return; }
+  if (e.key === 'Escape') { e.preventDefault(); cancelOrganizer(); return; }
+  if (e.key === 'Enter') { e.preventDefault(); applyOrganizer(); return; }
+  if (e.key.startsWith('Arrow') && ORG.list.length) {             // move the selection
+    e.preventDefault();
+    const cur = ORG.list.findIndex((x) => x.id === ORG.anchor), cols = Math.max(1, Math.round($('#org-grid').clientWidth / (ORG.size + 28)));
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key];
+    const n = clamp((cur < 0 ? 0 : cur) + step, 0, ORG.list.length - 1);
+    ORG.anchor = ORG.list[n].id; ORG.sel = new Set([ORG.anchor]); markOrgSel(); orgScrollTo(ORG.anchor);
+  }
+}
+// Done: build the new page order into a fresh copy of the PDF; the annotations move with their pages
+async function applyOrganizer() {
+  if (!ORG.on) return true;
+  if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); return true; }
+  const P = PDFLib;
+  busy(true, 'Arranging pages…');
+  try {
+    let base;
+    try { base = await P.PDFDocument.load(S.baseBytes, { updateMetadata: false }); }
+    catch (e) { throw new Error(/encrypt/i.test(e.message) ? 'This PDF is protected (encrypted), so its pages can\'t be rearranged.' : e.message); }
+    const out = await P.PDFDocument.create({ updateMetadata: false });
+    const docs = new Map([['doc', base]]);
+    for (const e of ORG.list) if (e.src === 'ext' && !docs.has('x' + e.ext)) docs.set('x' + e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false, ignoreEncryption: false }));
+    // copy each source's pages once in one go (shared fonts and pictures stay shared); repeats are copied separately
+    const firstCopy = new Map(), seen = new Set();
+    for (const [skey, doc] of docs) {
+      const idx = [...new Set(ORG.list.filter((e) => (e.src === 'doc' ? 'doc' : 'x' + e.ext) === skey && e.src !== 'blank').map((e) => e.i))];
+      const pages = await out.copyPages(doc, idx);
+      idx.forEach((i, n) => firstCopy.set(skey + ':' + i, pages[n]));
+    }
+    for (const e of ORG.list) {
+      if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
+      const skey = e.src === 'doc' ? 'doc' : 'x' + e.ext, k = skey + ':' + e.i;
+      if (!seen.has(k)) { seen.add(k); out.addPage(firstCopy.get(k)); }
+      else out.addPage((await out.copyPages(docs.get(skey), [e.i]))[0]);
+    }
+    for (const [get, set] of [['getTitle', 'setTitle'], ['getAuthor', 'setAuthor'], ['getSubject', 'setSubject'], ['getCreator', 'setCreator']]) {
+      try { const v = base[get](); if (v) out[set](v); } catch (e) { /* ignore */ }
+    }
+    try { const kw = base.getKeywords(); if (kw) out.setKeywords([kw]); } catch (e) { /* ignore */ }
+    const bytes = await out.save({ useObjectStreams: false });
+    // annotations follow their page; a duplicated page gets its own copy
+    const before = { doc: S.baseBytes, items: JSON.stringify(S.items) };
+    const old = JSON.parse(before.items), items = [], used = new Set();
+    ORG.list.forEach((e, n) => {
+      if (e.src !== 'doc') return;
+      const again = used.has(e.i); used.add(e.i);
+      for (const it of old) if (it.page === e.i) {
+        const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : { ...it };
+        c.page = n; items.push(c);
+      }
+    });
+    const cur = ORG.list.findIndex((e) => ORG.sel.has(e.id));
+    const n = ORG.list.length, gone = old.length - old.filter((it) => used.has(it.page)).length;
+    closeOrganizer();
+    await loadBaseBytes(bytes, items);
+    S.undo.push(before); S.redo = [];
+    goToPage(Math.max(0, cur));
+    status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} annotation${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
+           '. Ctrl+Z puts them back. Save to keep the change.', 8000);
+    return true;
+  } catch (e) {
+    console.error(e);
+    alert('Could not rearrange the pages:\n' + e.message);
+    return false;
+  } finally { busy(false); }
+}
+// show a new clean copy of the document (page changes, or undoing them), keeping the zoom
+async function loadBaseBytes(bytes, items) {
+  const token = ++S.docToken;
+  const pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
+  if (token !== S.docToken) { closeDoc(pdf); return; }
+  if (S.pdf) closeDoc(S.pdf);
+  Object.assign(S, { pdf, baseBytes: bytes, items, selected: new Set(), dirty: true });
+  S.nextId = Math.max(S.nextId, items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1);
+  await buildPages();
+  buildThumbs();
+  setZoom(S.zoom);
+  renderAllAnnots();
+  updateTitle();
+  if (S.list?.length) updateFileSwitcher();
+}
+async function restoreDocState(entry, pushTo) {
+  pushTo.push({ doc: S.baseBytes, items: JSON.stringify(S.items) });
+  const cur = currentPage();
+  await loadBaseBytes(entry.doc, JSON.parse(entry.items));
+  goToPage(Math.min(cur, S.pages.length - 1));
+}
+
 /* ============================== toolbar wiring ============================== */
 // Full labels when the toolbar fits on one row on this computer (its fonts, zoom and window), otherwise icons only.
 function fitToolbar() {
@@ -3581,6 +4001,7 @@ function buildToolbar() {
   };
   updateShapesButton(false);
   requestAnimationFrame(fitToolbar);
+  wireOrganizer();
   $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
     '<div class="sep"></div><button data-act="redacted"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';

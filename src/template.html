@@ -257,6 +257,43 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 #tabs .add:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 #tabs .count { flex: none; align-self: center; color: #7f8896; font-size: 11.5px; padding: 0 10px 4px 4px; white-space: nowrap; }
 
+
+/* ---------- Pages view (sort, add, remove pages) ---------- */
+#organizer { display: none; position: absolute; inset: 0; z-index: 40; flex-direction: column; background: #3b3f45; }
+#organizer.on { display: flex; }
+#org-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 7px 10px; background: var(--bar); color: var(--bar-fg); border-bottom: 1px solid #1b1e23; }
+#org-bar > b { font-size: 14px; margin-right: 8px; }
+#org-count { color: var(--bar-dim); margin-right: 6px; white-space: nowrap; }
+#org-bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
+#org-bar .grow { flex: 1; }
+#org-bar .primary-btn { background: var(--accent); color: #fff; padding: 5px 16px; font-weight: 600; }
+#org-bar .primary-btn:hover { filter: brightness(1.1); background: var(--accent); }
+.org-zoom { display: inline-flex; align-items: center; gap: 5px; color: var(--bar-dim); margin-right: 10px; font-size: 14px; }
+.org-zoom input { width: 110px; }
+#org-scroll { flex: 1; overflow: auto; position: relative; padding: 20px 24px 30px; color-scheme: dark; scrollbar-color: #6a7079 #45494d; }
+#org-grid { display: flex; flex-wrap: wrap; gap: 22px 28px; align-items: flex-end; }
+#org-hint { color: #b8bec8; font-size: 12px; margin: 26px 0 0; text-align: center; }
+.org-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; border-radius: 8px; border: 2px solid transparent; cursor: grab; user-select: none; touch-action: none; }
+.org-card:hover { background: #ffffff12; }
+.org-card.sel { border-color: var(--accent); background: #4f86f72e; }
+.org-card.moving { opacity: .35; }
+.org-pv { position: relative; background: #fff; box-shadow: 0 2px 8px #0007; overflow: hidden; }
+.org-pv canvas, .org-pv svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.org-tag { position: absolute; z-index: 2; left: 4px; top: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+           background: #1e88e5; color: #fff; font-size: 10.5px; padding: 1px 6px; border-radius: 4px; }
+.org-foot { display: flex; align-items: center; gap: 4px; min-height: 22px; }
+.org-n { color: #e8ebef; font-size: 12.5px; font-weight: 600; min-width: 26px; text-align: center; }
+.org-b { visibility: hidden; width: 24px; height: 22px; padding: 0; border: 1px solid #5a616c; border-radius: 5px; background: #2a2f37; color: #dfe3e8; cursor: pointer; font-size: 12px; }
+.org-card:hover .org-b, .org-card.sel .org-b { visibility: visible; }
+.org-b:hover { background: var(--accent); border-color: var(--accent); }
+.org-b.del:hover { background: #e53935; border-color: #e53935; }
+#org-gap { display: none; position: absolute; width: 4px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 2px #4f86f755; pointer-events: none; }
+#org-ghost { display: none; position: fixed; z-index: 90; pointer-events: none; }
+#org-ghost img { width: 90px; box-shadow: 0 6px 18px #000a; border: 2px solid var(--accent); transform: rotate(-3deg); }
+#org-ghost span { position: absolute; right: -10px; top: -10px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 10px; }
+body.organizing .grp.tools, body.organizing .grp.edit, body.organizing #g-style, body.organizing #tabs, body.organizing #b-open { opacity: .35; pointer-events: none; }
+body.organizing #b-pages { background: var(--accent); color: #fff; }
+
 /* ---------- dialogs ---------- */
 dialog { border: 0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 40px #0007; }
 dialog::backdrop { background: #0006; }
@@ -285,6 +322,7 @@ dialog .row .grow { flex: 1; }
 #sn-colors, #sn-dcolors { display: flex; gap: 7px; align-items: center; }
 #dlg-stampnew .sn-inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 #dlg-stampnew .sn-inline .lbl { color: #555; }
+#sn-rot { width: 190px; } #sn-rot-num { width: 58px; } #sn-rot-num + .lbl { margin-left: -8px; } #sn-rot-0 { padding: 2px 8px; }
 #dlg-stampnew .off, #sigs-size-row.off { opacity: .45; pointer-events: none; }
 .sig-size label { font-weight: 600; } .sig-size input[type=range] { width: 200px; }
 #stamp-menu .st-item .grip { flex: none; align-self: center; color: #6b7380; cursor: grab; font-size: 11px; letter-spacing: -2px; padding: 0 2px; user-select: none; }
@@ -389,6 +427,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
     <button class="btn" id="b-redacted" style="display:none" title="Save a copy where everything under Whiteout/Redact boxes is permanently removed">Save redacted…</button>
     <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
+    <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, remove pages">Pages</button>
   </div>
   <div class="grp tools">
     <span class="cap">Tools</span>
@@ -450,6 +489,25 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   </button>
 </div>
 <aside id="thumbs"></aside>
+<div id="organizer">
+  <div id="org-bar">
+    <b>Pages</b><span id="org-count"></span>
+    <span class="sep"></span>
+    <button class="btn" id="org-blank" title="Add a blank page after the selected page (or at the end)">+ Blank page</button>
+    <button class="btn" id="org-insert" title="Add the pages of other PDFs after the selected page (Ctrl+O). You can also drag PDFs from Explorer onto the pages">+ Pages from PDF…</button>
+    <button class="btn" id="org-dup" title="Duplicate the selected pages (Ctrl+D)">⧉ Duplicate</button>
+    <button class="btn" id="org-del" title="Remove the selected pages (Del)">🗑 Remove</button>
+    <span class="sep"></span>
+    <button class="btn icon" id="org-undo" title="Undo (Ctrl+Z)">↶</button><button class="btn icon" id="org-redo" title="Redo (Ctrl+Y)">↷</button>
+    <span class="grow"></span>
+    <label class="org-zoom" title="Size of the page pictures">▫<input type="range" id="org-size" min="90" max="300" step="10">▣</label>
+    <button class="btn" id="org-cancel" title="Leave without changing anything (Esc)">Cancel</button>
+    <button class="btn primary-btn" id="org-done" title="Apply the new page order (Enter)">Done</button>
+  </div>
+  <div id="org-scroll"><div id="org-grid"></div><div id="org-gap"></div>
+    <p id="org-hint">Drag pages to reorder them (select several with Ctrl or Shift and drag them together). Drag PDFs here from Explorer to add their pages. Double-click a page to go to it.</p></div>
+</div>
+<div id="org-ghost"></div>
 </div>
 <div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
@@ -517,7 +575,10 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
       <span>Border</span><div class="sn-border"><label><input type="radio" name="sn-border" value="single"> Bold</label><label><input type="radio" name="sn-border" value="thin"> Thin</label><label><input type="radio" name="sn-border" value="double"> Double</label><label><input type="radio" name="sn-border" value="none"> None</label>
         <select id="sn-corners"><option value="round">Rounded</option><option value="square">Square</option></select></div>
       <span>Ink</span><div class="sn-inline"><input type="range" id="sn-ink" min="40" max="100" step="5"><span id="sn-ink-val" class="lbl"></span></div>
-      <span>Angle</span><div class="sn-inline"><input type="range" id="sn-rot" min="-45" max="45" step="1"><span id="sn-rot-val" class="lbl"></span></div>
+      <span>Angle</span><div class="sn-inline"><input type="range" id="sn-rot" min="-180" max="180" step="1" list="sn-rot-ticks" title="Left of centre turns it anticlockwise, right turns it clockwise. All the way = upside down">
+        <datalist id="sn-rot-ticks"><option value="-180"></option><option value="-90"></option><option value="0"></option><option value="90"></option><option value="180"></option></datalist>
+        <input type="number" id="sn-rot-num" min="-180" max="180" step="1" title="Angle in degrees (− anticlockwise, + clockwise)"><span class="lbl">°</span>
+        <button type="button" id="sn-rot-0" title="Back to straight (0°)">0°</button></div>
       <span>Random tilt</span><div class="sn-inline"><select id="sn-tilt"><option value="0">None</option><option value="1">A little (±1°)</option><option value="2">Some (±2°)</option><option value="4">Lots (±4°)</option><option value="8">Wild (±8°)</option></select><span class="lbl">so each stamp looks hand-pressed</span></div>
     </div>
     </div><div class="sn-side">
@@ -592,6 +653,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>C</td><td>Stamp. Stamp ▾ picks a stamp, sets the size, and "+ New stamp…" makes your own with today's date, an extra line and a signature line (with your signature on it if you like). Put it on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
+    <tr><td>Pages</td><td>Pages (top left) shows every page: drag to put them in order (Ctrl/Shift-click to move several), + Blank page, + Pages from PDF (or drag PDFs in from Explorer), Duplicate, Remove (Del). Done applies it, Ctrl+Z undoes it</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
   </table>
