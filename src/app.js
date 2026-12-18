@@ -3911,6 +3911,8 @@ function wireOrganizer() {
   $('#org-cancel').onclick = cancelOrganizer;
   $('#org-done').onclick = applyOrganizer;
   $('#org-size').oninput = (e) => { ORG.size = +e.target.value; try { localStorage.setItem(ORG_SIZE_KEY, ORG.size); } catch (er) { /* ignore */ } renderOrg(); };
+  $('#nav-rl').onclick = () => turnCurrentPage(-1);
+  $('#nav-rr').onclick = () => turnCurrentPage(1);
   $('#b-pages').onclick = () => (ORG.on ? applyOrganizer() : openOrganizer());
 }
 function organizerKey(e) {                     // keys while the Pages view is open
@@ -3939,6 +3941,20 @@ function organizerKey(e) {                     // keys while the Pages view is o
 async function applyOrganizer() {
   if (!ORG.on) return true;
   if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); return true; }
+  const cur = ORG.list.findIndex((e) => ORG.sel.has(e.id));
+  return rebuildPages(ORG.list, Math.max(0, cur), () => closeOrganizer());
+}
+// Turn the page being viewed (the ↺ ↻ buttons at the bottom right)
+async function turnCurrentPage(dir) {
+  if (!S.pdf || ORG.on) return;
+  if (S.editor) commitEditor();
+  const cur = currentPage();
+  const list = S.pages.map((pg) => ({ src: 'doc', i: pg.index, w: pg.w, h: pg.h, rot: 0 }));
+  list[cur].rot = (dir + 4) % 4;
+  await rebuildPages(list, cur, null, `Page ${cur + 1} turned ${dir > 0 ? 'right' : 'left'}. Ctrl+Z turns it back.`);
+}
+// Build the clean copy of the PDF from a page list (order, added, turned pages); annotations follow their pages
+async function rebuildPages(list, goTo, before = null, doneMsg = '') {
   const P = PDFLib;
   busy(true, 'Arranging pages…');
   try {
@@ -3947,15 +3963,15 @@ async function applyOrganizer() {
     catch (e) { throw new Error(/encrypt/i.test(e.message) ? 'This PDF is protected (encrypted), so its pages can\'t be rearranged.' : e.message); }
     const out = await P.PDFDocument.create({ updateMetadata: false });
     const docs = new Map([['doc', base]]);
-    for (const e of ORG.list) if (e.src === 'ext' && !docs.has('x' + e.ext)) docs.set('x' + e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false, ignoreEncryption: false }));
+    for (const e of list) if (e.src === 'ext' && !docs.has('x' + e.ext)) docs.set('x' + e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false, ignoreEncryption: false }));
     // copy each source's pages once in one go (shared fonts and pictures stay shared); repeats are copied separately
     const firstCopy = new Map(), seen = new Set();
     for (const [skey, doc] of docs) {
-      const idx = [...new Set(ORG.list.filter((e) => (e.src === 'doc' ? 'doc' : 'x' + e.ext) === skey && e.src !== 'blank').map((e) => e.i))];
+      const idx = [...new Set(list.filter((e) => (e.src === 'doc' ? 'doc' : 'x' + e.ext) === skey && e.src !== 'blank').map((e) => e.i))];
       const pages = await out.copyPages(doc, idx);
       idx.forEach((i, n) => firstCopy.set(skey + ':' + i, pages[n]));
     }
-    for (const e of ORG.list) {
+    for (const e of list) {
       if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
       const skey = e.src === 'doc' ? 'doc' : 'x' + e.ext, k = skey + ':' + e.i;
       let page;
@@ -3970,9 +3986,9 @@ async function applyOrganizer() {
     try { const kw = base.getKeywords(); if (kw) out.setKeywords([kw]); } catch (e) { /* ignore */ }
     const bytes = await out.save({ useObjectStreams: false });
     // annotations follow their page; a duplicated page gets its own copy
-    const before = { doc: S.baseBytes, items: JSON.stringify(S.items) };
-    const old = JSON.parse(before.items), items = [], used = new Set();
-    ORG.list.forEach((e, n) => {
+    const undoEntry = { doc: S.baseBytes, items: JSON.stringify(S.items) };
+    const old = JSON.parse(undoEntry.items), items = [], used = new Set();
+    list.forEach((e, n) => {
       if (e.src !== 'doc') return;
       const again = used.has(e.i); used.add(e.i);
       for (const it of old) if (it.page === e.i) {
@@ -3982,18 +3998,18 @@ async function applyOrganizer() {
         items.push(c);
       }
     });
-    const cur = ORG.list.findIndex((e) => ORG.sel.has(e.id));
-    const n = ORG.list.length, gone = old.length - old.filter((it) => used.has(it.page)).length;
-    closeOrganizer();
+    const n = list.length, gone = old.length - old.filter((it) => used.has(it.page)).length;
+    before?.();
     await loadBaseBytes(bytes, items);
-    S.undo.push(before); S.redo = [];
-    goToPage(Math.max(0, cur));
+    S.undo.push(undoEntry); S.redo = [];
+    goToPage(goTo);
+    if (doneMsg) { status(doneMsg, 5000); return true; }
     status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} annotation${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
            '. Ctrl+Z puts them back. Save to keep the change.', 8000);
     return true;
   } catch (e) {
     console.error(e);
-    alert('Could not rearrange the pages:\n' + e.message);
+    alert('Could not change the pages:\n' + e.message);
     return false;
   } finally { busy(false); }
 }
