@@ -4056,7 +4056,7 @@ async function restoreDocState(entry, pushTo) {
 const HF_KEY = 'quickpdf.hf.v1', HF_SLOTS = ['hl', 'hc', 'hr', 'fl', 'fc', 'fr'];
 const HF_FONTS = { sans: ['Helvetica', 'Helvetica-Bold', FONT_CSS], serif: ['Times-Roman', 'Times-Bold', STD_CSS.Times], mono: ['Courier', 'Courier-Bold', STD_CSS.Courier] };
 const hfDefaults = () => ({ hl: '', hc: '', hr: '', fl: '', fc: '', fr: 'Page {page} of {pages}', apply: 'all', range: '', start: 1, skipCount: false,
-                            dateMode: 'fixed', date: todayISO(), dateFmt: 'MMM D, YYYY', pics: {}, font: 'sans', bold: false, size: 9, color: '#000000', margin: 24 });
+                            dateMode: 'fixed', date: todayISO(), dateFmt: 'MMM D, YYYY', pics: {}, font: 'sans', bold: false, size: 9, color: '#000000', margin: 36 });
 function hfLastUsed() { try { const v = JSON.parse(localStorage.getItem(HF_KEY)); if (v) return { ...hfUnpack(v), date: todayISO() }; } catch (e) { /* ignore */ } return hfDefaults(); }
 // the text of one slot on page i (0-based), or '' where the header/footer doesn't apply
 function hfPageInfo(hf, i, n) {
@@ -4258,7 +4258,9 @@ function hfRead() {
   $('#hf-range').style.display = hfEdit.apply === 'list' ? '' : 'none';
   $('#hf-skiprow').style.display = hfEdit.apply === 'skip' ? '' : 'none';
   $('#hf-date').disabled = hfEdit.dateMode === 'today';
-  $('#hf-margin-val').textContent = ptLen(hfEdit.margin);
+  // most office printers can't print the outer 0.17–0.25″, and "Fit to page" shrinks the page a little more
+  $('#hf-margin-val').textContent = ptLen(hfEdit.margin) + (hfEdit.margin < 22 ? ' – too close for many printers' : '');
+  $('#hf-margin-val').classList.toggle('warn', hfEdit.margin < 22);
   let err = '';
   if (hfEdit.apply === 'list') { const r = parsePages(hfEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
   $('#hf-err').textContent = err;
