@@ -97,6 +97,38 @@ function cloudSegs(it) {
 const RADIUS_KEY = 'quickpdf.boxRadius.v1', MARK_SIZE_KEY = 'quickpdf.markSize.v1', MARK_KINDS = new Set(['check', 'cross', 'marker']);
 function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
 function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+// Text and speech bubbles turned with their page (Pages view → Rotate): it.prot, a quarter turn
+// (90 / 180 / 270, clockwise) around the centre of the item as it would be unturned.
+const PROT_KINDS = new Set(['text', 'bubble']);
+function protCentre(it) { if (it.pc) return it.pc; const b = bbox({ ...it, prot: 0 }); return [b.x + b.w / 2, b.y + b.h / 2]; }
+// Turn an item with its page by q quarter turns clockwise; W × H is the page (as shown) before turning.
+function turnPagePt(x, y, q, W, H) { for (let k = 0; k < q; k++) { [x, y] = [H - y, x]; [W, H] = [H, W]; } return [x, y]; }
+function turnItemWithPage(it, q, W, H) {
+  q = ((q % 4) + 4) % 4;
+  if (!q) return;
+  const T = (x, y) => turnPagePt(x, y, q, W, H);
+  if (LINE_KINDS.has(it.kind)) { [it.x1, it.y1] = T(it.x1, it.y1); [it.x2, it.y2] = T(it.x2, it.y2); }
+  else if (it.kind === 'pen') it.points = it.points.map(([x, y]) => T(x, y));
+  else if (ROT_KINDS.has(it.kind)) {                  // keeps its size, turns with the page
+    const [cx, cy] = T(it.x + it.w / 2, it.y + it.h / 2);
+    it.x = cx - it.w / 2; it.y = cy - it.h / 2;
+    it.rot = (((it.rot || 0) + 90 * q + 540) % 360) - 180;
+  } else if (PROT_KINDS.has(it.kind)) {               // text and bubbles: the whole thing turns about its pivot
+    const P = protCentre(it), P2 = T(...P), dx = P2[0] - P[0], dy = P2[1] - P[1];
+    it.x += dx; it.y += dy;
+    if (it.tx !== undefined) { it.tx += dx; it.ty += dy; }
+    if (it.cover) it.cover = { ...it.cover, x: it.cover.x + dx, y: it.cover.y + dy };
+    it.pc = P2; it.prot = ((it.prot || 0) + 90 * q) % 360;
+    if (!it.prot) { delete it.prot; delete it.pc; }
+  } else if (it.x !== undefined) {                    // boxes
+    const [ax, ay] = T(it.x, it.y), [bx, by] = T(it.x + it.w, it.y + it.h);
+    it.x = Math.min(ax, bx); it.y = Math.min(ay, by); it.w = Math.abs(bx - ax); it.h = Math.abs(by - ay);
+  }
+}
+function protPt(it, x, y, sign = 1) {
+  const [cx, cy] = protCentre(it), a = (sign * it.prot * Math.PI) / 180, c = Math.round(Math.cos(a)), sn = Math.round(Math.sin(a));
+  return [cx + (x - cx) * c - (y - cy) * sn, cy + (x - cx) * sn + (y - cy) * c];
+}
 const DRAW_TOOLS = new Set([...BOX_KINDS, ...LINE_KINDS, 'bubble', 'pen', 'hlpen']);
 const STAMP_SIZE = { check: 16, cross: 16, marker: 18, stamp: 26 };     // height in points
 const BASE_MAX_PIXELS = 8e6;     // full-page canvas cap; above this, a sharp "detail" canvas covers the visible part
@@ -1077,6 +1109,10 @@ function textDecoSvg(it, c) {
   return textDecoBars(it, (l) => measureCtx.measureText(l).width).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join('');
 }
 function itemSvg(it, z, inline = false) {
+  if (it.prot && PROT_KINDS.has(it.kind)) {
+    const [cx, cy] = protCentre(it);
+    return `<g transform="rotate(${it.prot} ${cx} ${cy})">${itemSvg({ ...it, prot: 0 }, z, inline)}</g>`;
+  }
   if (it.rot && ROT_KINDS.has(it.kind))
     return `<g transform="rotate(${it.rot} ${it.x + it.w / 2} ${it.y + it.h / 2})">${itemSvg({ ...it, rot: 0 }, z, inline)}</g>`;
   if (it.dash && LINE_STYLE_KINDS.has(it.kind)) {
@@ -1160,6 +1196,10 @@ function sigPath(strokes, x, y, w, h) {
   }).join('');
 }
 function selectionSvg(it, z) {
+  if (it.prot && PROT_KINDS.has(it.kind)) {           // turned with its page: the outline turns too (no handles)
+    const [cx, cy] = protCentre(it), b = bbox({ ...it, prot: 0 }), pad = 3 / z;
+    return `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" transform="rotate(${it.prot} ${cx} ${cy})"/>`;
+  }
   const b = bbox(it), pad = 3 / z;
   if (ROT_KINDS.has(it.kind)) {
     const r = it.rot || 0, cx = it.x + it.w / 2, cy = it.y + it.h / 2;
@@ -1260,6 +1300,11 @@ function hitItem(pi, x, y) {
   for (let i = S.items.length - 1; i >= 0; i--) {
     const it = S.items[i];
     if (it.page !== pi) continue;
+    if (it.prot && PROT_KINDS.has(it.kind)) {         // test the point turned back
+      const [qx, qy] = protPt(it, x, y, -1), b = bbox({ ...it, prot: 0 }), t = 3 / S.zoom;
+      if (qx >= b.x - t && qx <= b.x + b.w + t && qy >= b.y - t && qy <= b.y + b.h + t) return it;
+      continue;
+    }
     if (it.rot && ROT_KINDS.has(it.kind)) {
       const [qx, qy] = rotPt(it, x, y, -1), t = 2 / S.zoom;
       if (qx >= it.x - t && qx <= it.x + it.w + t && qy >= it.y - t && qy <= it.y + it.h + t) return it;
@@ -1293,6 +1338,7 @@ function hitItem(pi, x, y) {
   return null;
 }
 function handlesOf(it) {
+  if (it.prot && PROT_KINDS.has(it.kind)) return [];
   if (ROT_KINDS.has(it.kind)) {               // 4 corners + the round turn handle above the top edge
     const up = 22 / S.zoom;
     return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h], [it.x + it.w / 2, it.y - up, 'rot']]
@@ -1378,6 +1424,10 @@ function dragHandle(it, i, x, y, shift, orig) {
   setBoxFrom(it, ox, oy, x, y, shift && (it.kind === 'rect' || it.kind === 'rrect' || it.kind === 'cloud' || it.kind === 'ellipse'));
 }
 function moveItem(it, orig, dx, dy) {
+  if (it.prot && PROT_KINDS.has(it.kind)) {          // turned with its page: move along the turned directions
+    const a = (-it.prot * Math.PI) / 180, c = Math.round(Math.cos(a)), sn = Math.round(Math.sin(a));
+    [dx, dy] = [dx * c - dy * sn, dx * sn + dy * c];
+  }
   if (LINE_KINDS.has(it.kind)) { it.x1 = orig.x1 + dx; it.y1 = orig.y1 + dy; it.x2 = orig.x2 + dx; it.y2 = orig.y2 + dy; }
   else if (it.kind === 'pen') it.points = orig.points.map(([px, py]) => [px + dx, py + dy]);
   else {
@@ -2811,8 +2861,10 @@ function invert([a, b, c, d, e, f]) {
 function itemOps(it, ctx) {
   const P = PDFLib, ops = [P.pushGraphicsState()];
   if (it.dash && LINE_STYLE_KINDS.has(it.kind)) { const w = it.width || 2; ops.push(P.setDashPattern(it.dash === 'dot' ? [0, w * 2] : [w * 3, w * 2.5], 0)); }
-  if (it.rot && ROT_KINDS.has(it.kind)) {           // turn around the centre, same as on screen
-    const a = (it.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a), cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+  const turned = (it.rot && ROT_KINDS.has(it.kind)) || (it.prot && PROT_KINDS.has(it.kind));
+  if (turned) {                                       // turn around the centre, same as on screen
+    const deg = ROT_KINDS.has(it.kind) ? it.rot : it.prot, [pcx, pcy] = ROT_KINDS.has(it.kind) ? [it.x + it.w / 2, it.y + it.h / 2] : protCentre(it);
+    const a = (deg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a), cx = pcx, cy = pcy;
     ops.push(P.concatTransformationMatrix(c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy));
   }
   const [r, g, b] = hexRgb(it.color);
@@ -3555,7 +3607,7 @@ window.addEventListener('blur', closeShapesMenu);
 const ORG = { on: false, list: [], start: '', sel: new Set(), anchor: null, undo: [], redo: [], ext: new Map(), size: 150, drag: null, thumbs: new Map(), queue: [], busy: false, obs: null };
 const ORG_SIZE_KEY = 'quickpdf.orgSize.v1';
 let orgUid = 1;
-const orgSig = (l) => JSON.stringify(l.map((e) => [e.src, e.i, e.ext, e.w, e.h]));
+const orgSig = (l) => JSON.stringify(l.map((e) => [e.src, e.i, e.ext, e.w, e.h, e.rot || 0]));
 const orgEl = () => $('#organizer');
 function openOrganizer() {
   if (!S.pdf) { status('Open a PDF first.', 3000); return; }
@@ -3598,7 +3650,15 @@ function orgUndo(redo = false) {
   ORG.sel = new Set([...ORG.sel].filter((id) => ORG.list.some((e) => e.id === id)));
   renderOrg();
 }
-const orgKey = (e) => (e.src === 'doc' ? 'd' + e.i : e.src === 'ext' ? `x${e.ext}:${e.i}` : `b${e.w}x${e.h}`);
+const orgKey = (e) => (e.src === 'doc' ? 'd' + e.i : e.src === 'ext' ? `x${e.ext}:${e.i}` : `b${e.w}x${e.h}`) + 'r' + (e.rot || 0);
+// old page point -> the page turned q quarter turns clockwise (W × H before turning), as an SVG matrix
+const turnMatrix = (q, W, H) => ['', `matrix(0 1 -1 0 ${H} 0)`, `matrix(-1 0 0 -1 ${W} ${H})`, `matrix(0 -1 1 0 0 ${W})`][q];
+function orgRotate(dir) {
+  if (!ORG.sel.size) { status('Click a page first (Ctrl+A selects them all), then turn it.', 4000); return; }
+  orgSnap();
+  for (const e of ORG.list) if (ORG.sel.has(e.id)) { e.rot = ((e.rot || 0) + dir + 4) % 4; [e.w, e.h] = [e.h, e.w]; }
+  renderOrg();
+}
 function orgTitle(e) {
   if (e.src === 'doc') return `Page ${e.i + 1} of this file`;
   if (e.src === 'ext') return `Page ${e.i + 1} of ${ORG.ext.get(e.ext)?.name || 'another file'}`;
@@ -3614,8 +3674,8 @@ function renderOrg() {
               : e.src === 'blank' ? '<span class="org-tag">Blank</span>' : '';
     return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` +
       `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
-      `<div class="org-foot"><span class="org-n">${n + 1}</span>` +
-      `<button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">🗑</button></div></div>`;
+      `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><span class="org-n">${n + 1}</span>` +
+      `<button class="org-b" data-a="rr" title="Turn right (])">↻</button><button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">🗑</button></div></div>`;
   }).join('');
   ORG.obs = new IntersectionObserver((ents) => {
     for (const en of ents) if (en.isIntersecting) { ORG.queue.push(en.target); ORG.obs.unobserve(en.target); }
@@ -3631,7 +3691,7 @@ function markOrgSel() {
 function updateOrgBar() {
   const n = ORG.list.length, s = ORG.sel.size;
   $('#org-count').textContent = `${n} page${n === 1 ? '' : 's'}` + (s ? ` · ${s} selected` : '');
-  $('#org-del').disabled = $('#org-dup').disabled = !s;
+  $('#org-del').disabled = $('#org-dup').disabled = $('#org-rl').disabled = $('#org-rr').disabled = !s;
   $('#org-undo').disabled = !ORG.undo.length; $('#org-redo').disabled = !ORG.redo.length;
 }
 // page pictures, a few at a time, with the annotations drawn on top
@@ -3652,7 +3712,7 @@ async function pumpOrg() {
         else {
           const proxy = e.src === 'doc' ? S.pages[e.i]?.proxy : await ORG.ext.get(e.ext)?.pdf.getPage(e.i + 1);
           if (!proxy) continue;
-          const vp = proxy.getViewport({ scale: wpx / e.w });
+          const vp = proxy.getViewport({ scale: wpx / e.w, rotation: (proxy.rotate + 90 * (e.rot || 0)) % 360 });
           src.width = Math.max(1, Math.floor(vp.width)); src.height = Math.max(1, Math.floor(vp.height));
           try { await proxy.render({ canvasContext: src.getContext('2d'), viewport: vp }).promise; } catch (err) { continue; }
         }
@@ -3664,9 +3724,10 @@ async function pumpOrg() {
       pv.prepend(c);
       if (e.src === 'doc') {
         const its = S.items.filter((it) => it.page === e.i);
-        if (its.length) pv.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none">` +
+        const q = e.rot || 0, pg = S.pages[e.i];
+        if (its.length) pv.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none"><g transform="${turnMatrix(q, pg.w, pg.h)}">` +
           its.filter((it) => it.kind === 'highlight' || it.hl).map((it) => itemSvg(it, 1, true)).join('') +
-          its.filter((it) => !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('') + '</svg>');
+          its.filter((it) => !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('') + '</g></svg>');
       }
       await sleep(0);
     }
@@ -3784,7 +3845,7 @@ function wireOrganizer() {
     if (a) {                                                       // the little buttons act on that page
       ev.preventDefault();
       if (!ORG.sel.has(id)) ORG.sel = new Set([id]);
-      if (a === 'del') orgDelete(); else orgDuplicate();
+      if (a === 'del') orgDelete(); else if (a === 'rl' || a === 'rr') orgRotate(a === 'rl' ? -1 : 1); else orgDuplicate();
       return;
     }
     ev.preventDefault();
@@ -3843,6 +3904,8 @@ function wireOrganizer() {
   $('#org-insert').onclick = orgPickFiles;
   $('#org-dup').onclick = orgDuplicate;
   $('#org-del').onclick = orgDelete;
+  $('#org-rl').onclick = () => orgRotate(-1);
+  $('#org-rr').onclick = () => orgRotate(1);
   $('#org-undo').onclick = () => orgUndo();
   $('#org-redo').onclick = () => orgUndo(true);
   $('#org-cancel').onclick = cancelOrganizer;
@@ -3861,6 +3924,7 @@ function organizerKey(e) {                     // keys while the Pages view is o
   if (mod && k === 'o') { e.preventDefault(); orgPickFiles(); return; }
   if (mod) return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); orgDelete(); return; }
+  if (e.key === '[' || e.key === ']') { e.preventDefault(); orgRotate(e.key === '[' ? -1 : 1); return; }
   if (e.key === 'Escape') { e.preventDefault(); cancelOrganizer(); return; }
   if (e.key === 'Enter') { e.preventDefault(); applyOrganizer(); return; }
   if (e.key.startsWith('Arrow') && ORG.list.length) {             // move the selection
@@ -3894,8 +3958,11 @@ async function applyOrganizer() {
     for (const e of ORG.list) {
       if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
       const skey = e.src === 'doc' ? 'doc' : 'x' + e.ext, k = skey + ':' + e.i;
-      if (!seen.has(k)) { seen.add(k); out.addPage(firstCopy.get(k)); }
-      else out.addPage((await out.copyPages(docs.get(skey), [e.i]))[0]);
+      let page;
+      if (!seen.has(k)) { seen.add(k); page = firstCopy.get(k); }
+      else page = (await out.copyPages(docs.get(skey), [e.i]))[0];
+      if (e.rot) page.setRotation(P.degrees((page.getRotation().angle + 90 * e.rot) % 360));
+      out.addPage(page);
     }
     for (const [get, set] of [['getTitle', 'setTitle'], ['getAuthor', 'setAuthor'], ['getSubject', 'setSubject'], ['getCreator', 'setCreator']]) {
       try { const v = base[get](); if (v) out[set](v); } catch (e) { /* ignore */ }
@@ -3909,8 +3976,10 @@ async function applyOrganizer() {
       if (e.src !== 'doc') return;
       const again = used.has(e.i); used.add(e.i);
       for (const it of old) if (it.page === e.i) {
-        const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : { ...it };
-        c.page = n; items.push(c);
+        const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
+        c.page = n;
+        if (e.rot) turnItemWithPage(c, e.rot, S.pages[e.i].w, S.pages[e.i].h);    // annotations turn with their page
+        items.push(c);
       }
     });
     const cur = ORG.list.findIndex((e) => ORG.sel.has(e.id));
