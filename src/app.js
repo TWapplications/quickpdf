@@ -1038,8 +1038,7 @@ const LOUPE = { on: false, power: 3, D: 240, pg: null, x: 0, y: 0, cx: 0, cy: 0,
 const loupeEl = document.createElement('div');
 loupeEl.id = 'loupe';
 loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span><span class="tip">Scroll to zoom · Esc to close</span>';
-const LOUPE_USED_KEY = 'quickpdf.loupeWheel.v1';           // the hint goes once the wheel has been used in the lens
-try { if (localStorage.getItem(LOUPE_USED_KEY)) loupeEl.classList.add('used'); } catch (e) { /* ignore */ }
+
 document.body.appendChild(loupeEl);
 function setLoupe(on) {
   LOUPE.on = !!on && !!S.pdf;
@@ -1109,7 +1108,6 @@ viewer.addEventListener('wheel', (e) => {                      // the wheel sets
   if (!LOUPE.on || e.ctrlKey || loupeEl.style.display === 'none') return;
   e.preventDefault();
   LOUPE.power = clamp(LOUPE.power + (e.deltaY < 0 ? 0.5 : -0.5), 2, 6);
-  if (!loupeEl.classList.contains('used')) { loupeEl.classList.add('used'); try { localStorage.setItem(LOUPE_USED_KEY, '1'); } catch (err) { /* ignore */ } }
   drawLoupe();
 }, { passive: false });
 function evictFarPages() {
