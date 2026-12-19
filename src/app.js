@@ -1,5 +1,5 @@
 'use strict';
-/* QuickPDF (browser edition) - a fast, offline PDF annotator in one HTML file.
+/* pdFU (browser edition) - a fast, offline PDF annotator in one HTML file.
  *
  * Rendering: pdf.js draws each page onto a canvas. Zooming first just stretches what is already drawn
  * (instant), then the visible pages are re-drawn sharply a moment later. Annotations are SVG on top of
@@ -7,7 +7,7 @@
  *
  * Saving: pdf-lib appends the annotations to each page as ordinary page content (so every viewer and
  * printer shows them). The list of streams we added, plus the annotation data, is stored in the PDF's
- * info dictionary, so QuickPDF can lift them off again and keep them editable when the file is reopened.
+ * info dictionary, so pdFU can lift them off again and keep them editable when the file is reopened.
  */
 
 /* ============================== constants ============================== */
@@ -138,7 +138,7 @@ const MAX_SCALE = 16;
 const FONT_CSS = 'Helvetica, Arial, sans-serif';
 const BASELINE = 0.95, LINE_H = 1.2;   // text layout (same on screen and in the saved PDF)
 const SIG_KEY = 'quickpdf.signatures.v1';
-const META_KEY = 'QuickPDF';
+const META_KEY = 'QuickPDF';             // kept from the app's first name: older saved files use it
 
 /* ============================== state ============================== */
 const S = {
@@ -416,7 +416,7 @@ const STAMPS_KEY = 'quickpdf.stamps.v1', STAMP_CUR_KEY = 'quickpdf.stampCur.v1',
 const STAMP_COLORS = ['#d32f2f', '#1e40af', '#2e7d32', '#222222'];
 const DATE_FMTS = ['MMM D/YY', 'MMM DD YYYY', 'MMM D, YYYY', 'D MMM YYYY', 'MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'];
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-// The date put on stamps: today, unless changed in the Stamp menu (for back- or post-dating; until QuickPDF closes)
+// The date put on stamps: today, unless changed in the Stamp menu (for back- or post-dating; until pdFU closes)
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const stampDateNow = () => (S.stampDate && S.stampDate !== todayISO() ? new Date(S.stampDate + 'T12:00:00') : new Date());
 function fmtDate(fmt, d = stampDateNow()) {
@@ -629,7 +629,7 @@ async function openFile(file, handle = null) {
         }
       } catch (e) { console.warn('Could not restore annotations as editable', e); }
     }
-    // Sticky-note comments (from QuickPDF, Adobe, Bluebeam, Edge…) become notes you can open, edit and move
+    // Sticky-note comments (from pdFU, Adobe, Bluebeam, Edge…) become notes you can open, edit and move
     let others = [];
     try {
       const imp = await importComments(pdf, bytes);
@@ -1372,7 +1372,7 @@ function updateButtons() {
   ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-ocr', '#b-more'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
-  document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
+  document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
   $('#file-name').textContent = S.fileName || '';
   $('#file-name').title = S.fileName || '';
   $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
@@ -2551,7 +2551,7 @@ function renderStampMenu() {
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
     (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
     (S.stamps.some((d) => d.date) ? `<div class="sep"></div><div class="st-date-row${S.stampDate && S.stampDate !== todayISO() ? ' other' : ''}"><span>Date on stamps</span>` +
-      `<input type="date" id="st-date" value="${S.stampDate || todayISO()}" title="Change to back-date or post-date stamps (until QuickPDF closes)">` +
+      `<input type="date" id="st-date" value="${S.stampDate || todayISO()}" title="Change to back-date or post-date stamps (until pdFU closes)">` +
       (S.stampDate && S.stampDate !== todayISO() ? '<button data-act="today" title="Back to today">Today</button>' : '') + '</div>' : '');
 }
 function closeStampMenu() { $('#stamp-menu').classList.remove('open'); $('#b-stamp')?.classList.remove('menu-open'); }
@@ -2575,7 +2575,7 @@ $('#stamp-menu').addEventListener('change', (e) => {
   if (e.target.id !== 'st-date') return;
   S.stampDate = e.target.value && e.target.value !== todayISO() ? e.target.value : null;
   renderStampMenu(); refreshStampGhost();
-  if (S.stampDate) status(`Date stamps will show ${fmtDate('D MMM YYYY')} until you change it back or close QuickPDF.`, 6000);
+  if (S.stampDate) status(`Date stamps will show ${fmtDate('D MMM YYYY')} until you change it back or close pdFU.`, 6000);
 });
 // drag a stamp up or down the list to reorder
 let stampDragId = null;
@@ -3334,7 +3334,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   let doc;
   try { doc = await P.PDFDocument.load(await currentBytes(), { updateMetadata: false }); }
   catch (e) {
-    if (/encrypt/i.test(e.message)) throw new Error('This PDF is encrypted (password or permission protected). QuickPDF can view and mark it up, but cannot save it.');
+    if (/encrypt/i.test(e.message)) throw new Error('This PDF is encrypted (password or permission protected). pdFU can view and mark it up, but cannot save it.');
     throw e;
   }
   const font = await doc.embedFont(P.StandardFonts.Helvetica);
@@ -3716,7 +3716,7 @@ async function openProtect() {
     let h = '';
     if (locked()) {
       h = `<div class="pr-limits"><b>Limits set by the author</b><ul>${permsText(L.perms).map(([k, v]) => `<li>${k}: ${v}</li>`).join('')}</ul>
-           <p class="pr-hint">QuickPDF keeps these limits. To change them or the password, unlock with the permissions password.</p>
+           <p class="pr-hint">pdFU keeps these limits. To change them or the password, unlock with the permissions password.</p>
            <button id="pr-owner">Enter permissions password…</button></div>`;
     }
     $('#pr-limits').innerHTML = h;
@@ -4098,7 +4098,7 @@ $('#set-scripts').onchange = async (e) => {
   if (S.pdf && !FORM.on) {                       // this file's fields: the scripts start or stop now (typed answers stay)
     const vals = { ...S.formVals };
     await loadFormFields(vals);
-    toast(e.target.checked ? 'Form scripts on' : 'Form scripts off', scriptsOn() ? 'this form\'s scripts are running' : e.target.checked ? 'this file has none' : 'QuickPDF does plain sums itself', 3500);
+    toast(e.target.checked ? 'Form scripts on' : 'Form scripts off', scriptsOn() ? 'this form\'s scripts are running' : e.target.checked ? 'this file has none' : 'pdFU does plain sums itself', 3500);
   }
 };
 $('#set-sig-manage').onclick = () => { $('#dlg-settings').close(); openSigManager(); };
@@ -4198,7 +4198,7 @@ async function printDoc() {
   document.body.appendChild(frame);
   const d = frame.contentDocument;
   d.open();
-  d.write(`<!DOCTYPE html><html><head><title>${esc(S.fileName || 'QuickPDF')}</title><style>
+  d.write(`<!DOCTYPE html><html><head><title>${esc(S.fileName || 'pdFU')}</title><style>
     @page { margin: 0; }
     html, body { margin: 0; padding: 0; }
     .p { height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; break-after: page; }
@@ -4301,7 +4301,7 @@ async function imagesToPdf(files, title) {
     const [pw, ph, x, y, dw, dh] = picturePage(w, h, jpg && jpegTurned(b) ? null : imageDpi(b));
     doc.addPage([pw, ph]).drawImage(img, { x, y, width: dw, height: dh });
   }
-  doc.setTitle(title); doc.setProducer('QuickPDF'); doc.setCreator('QuickPDF');
+  doc.setTitle(title); doc.setProducer('pdFU'); doc.setCreator('pdFU');
   return doc.save({ useObjectStreams: false });
 }
 const picName = (name) => name.replace(IMG_RE, '') + '.pdf';
@@ -6153,7 +6153,7 @@ function hfPresetSave() {
   if (all[name] && name !== cur && !confirm(`Replace the preset "${name}"?`)) return;
   const { date, ...keep } = hfEdit;                  // the date is today's when the preset is used, unless it is fixed
   all[name] = hfPack(keep.dateMode === 'fixed' ? hfEdit : keep);
-  if (!hfStore(HF_PRESETS_KEY, all)) { alert('Could not save the preset: this browser\'s storage for QuickPDF is full. Try a smaller picture, or delete an old preset.'); return; }
+  if (!hfStore(HF_PRESETS_KEY, all)) { alert('Could not save the preset: this browser\'s storage for pdFU is full. Try a smaller picture, or delete an old preset.'); return; }
   hfPresetList(name);
   status(`Preset "${name}" saved. Choose it from Preset in any document.`, 5000);
 }
@@ -6484,7 +6484,7 @@ const AM = () => (FORM.on ? S.pdfjs.AnnotationMode.ENABLE_FORMS : S.pdfjs.Annota
 // A field can work out its value from other fields: the sum, product, average, smallest or largest of a list
 // (Adobe's AFSimple_Calculate), or a formula such as "Qty1 * Price1 + Qty2 * Price2" (Adobe's simplified field
 // notation, kept between BVCALC and EVCALC so Adobe's own form editor shows it too). Adobe and Edge run the
-// script; QuickPDF reads the same definitions and does the sums itself (it never runs a file's scripts).
+// script; pdFU reads the same definitions and does the sums itself (it never runs a file's scripts).
 // Number formats are Adobe's AFNumber_Format: decimals, 1,000s separators and a currency sign.
 const CALC_OPS = { SUM: 'Sum (+)', PRD: 'Product (×)', AVG: 'Average', MIN: 'Smallest', MAX: 'Largest', F: 'Formula' };
 const NUM_DEFAULT = { dec: 2, sep: 0, neg: 0, cur: '', pre: true };
@@ -6660,13 +6660,13 @@ function runCalcs() {                            // → the pages whose results 
 // Forms made in Adobe often carry scripts: totals, number and date formats, checks on what was typed, boxes that
 // fill in from others. They run in pdf.js's sandbox (the one Firefox uses): a separate small JavaScript engine
 // (QuickJS, compiled to WebAssembly) that can only see the form's fields and Adobe's form functions. It can't
-// reach this page, the internet, files or QuickPDF's saved settings. Settings can turn it off; then QuickPDF
+// reach this page, the internet, files or pdFU's saved settings. Settings can turn it off; then pdFU
 // does the plain sums itself (see runCalcs) and leaves other scripts alone.
 const SCRIPTS_KEY = 'quickpdf.formScripts.v1';
 const scriptsWanted = () => loadJson(SCRIPTS_KEY, true) !== false;
 const SCRIPT = { sb: null, pdf: null, ids: null, user: false, state: new Map() };
 // The sandbox runs in a worker of its own. A script that runs on and on (an endless loop, or one eating memory)
-// would otherwise freeze QuickPDF: here the page sees it has stopped answering, ends the worker and carries on.
+// would otherwise freeze pdFU: here the page sees it has stopped answering, ends the worker and carries on.
 const SB_LIMIT = 4000;                         // ms one script event may take before it counts as stuck
 let sandboxUrl = null;
 async function newSandbox(data) {              // → { dispatchEvent, nukeSandbox } once the sandbox has started
@@ -6710,7 +6710,7 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
     w.postMessage({ t: 'create', wasm, data });
   });
 }
-function scriptsStuck(sb, why) {               // end a runaway sandbox; QuickPDF does the plain totals from here on
+function scriptsStuck(sb, why) {               // end a runaway sandbox; pdFU does the plain totals from here on
   if (SCRIPT.sb !== sb) { sb.nukeSandbox(); return; }
   const pdf = SCRIPT.pdf;
   stopScripts();
@@ -6718,7 +6718,7 @@ function scriptsStuck(sb, why) {               // end a runaway sandbox; QuickPD
   if (pdf !== S.pdf) return;
   const pages = runCalcs();
   if (pages?.size) refreshFieldPages(pages);
-  toast(`⚠ This form's own scripts ${why}`, 'QuickPDF stopped them for this file. Totals are still added up; the form\'s other scripts are off.', 9000, true);
+  toast(`⚠ This form's own scripts ${why}`, 'pdFU stopped them for this file. Totals are still added up; the form\'s other scripts are off.', 9000, true);
 }
 let scriptAlerts = [];
 function scriptAlert(msg) {                    // a form's message: as Adobe shows it, but never a flood of them
@@ -8284,7 +8284,7 @@ function renderNotesList() {
         `<span class="nl-text">${esc(it.text || '(empty)')}</span>${it.replies?.length ? `<span class="nl-rep">${it.replies.length} repl${it.replies.length === 1 ? 'y' : 'ies'}</span>` : ''}</button>`;
     } else {
       const o = e.o;
-      html += `<button class="nl-item nl-other" data-other="${e.i}" title="A comment on a markup made in another program: shown here to read, not changed by QuickPDF">` +
+      html += `<button class="nl-item nl-other" data-other="${e.i}" title="A comment on a markup made in another program: shown here to read, not changed by pdFU">` +
         `<span class="nl-dot nl-odot"></span><span class="nl-head"><b>${esc(o.author || 'No name')}</b><span>${esc([OTHER_NAMES[o.kind] || o.kind, noteWhen(o.date)].filter(Boolean).join(' · '))}</span></span>` +
         `<span class="nl-text">${esc(o.text)}</span></button>`;
     }
@@ -8711,7 +8711,7 @@ function buildToolbar() {
 
 
 /* ============================== installed app (web address only) ============================== */
-// Only runs when QuickPDF is served from its web address; the single-file version skips all of this.
+// Only runs when pdFU is served from its web address; the single-file version skips all of this.
 const IS_WEB = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || '';
 
@@ -8745,11 +8745,11 @@ async function setupInstalledApp() {
   const check = () => { if (Date.now() - lastCheck < 60 * 1000) return; lastCheck = Date.now(); reg.update().catch(() => {}); };
   setInterval(check, 15 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
-  window.addEventListener('focus', check);          // clicking back into QuickPDF
+  window.addEventListener('focus', check);          // clicking back into pdFU
 }
 
 /* ============================== start ============================== */
-// Files opened from Explorer ("Open with QuickPDF", or as the default PDF app). Listen straight away,
+// Files opened from Explorer ("Open with pdFU", or as the default PDF app). Listen straight away,
 // so the file is read while the PDF engine starts and the start card is never shown for it.
 let libsReady = null;
 function listenForLaunchFiles() {
@@ -8923,7 +8923,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   } catch (e) {
     console.error(e);
     status('Could not start: ' + e.message);
-    alert('QuickPDF could not start in this browser:\n' + e.message + '\n\nPlease use a current version of Edge or Chrome.');
+    alert('pdFU could not start in this browser:\n' + e.message + '\n\nPlease use a current version of Edge or Chrome.');
   }
 })();
 // exposed for automated tests

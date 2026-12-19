@@ -1,5 +1,5 @@
-# Builds QuickPDF and publishes it to GitHub Pages every time main changes.
-name: Publish QuickPDF
+# Builds pdFU and publishes it to GitHub Pages every time main changes.
+name: Publish pdFU
 
 on:
   push:

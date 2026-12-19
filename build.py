@@ -1,7 +1,7 @@
-"""Builds QuickPDF: the app plus pdf.js, pdf-lib, fonts, character maps and decoders, all embedded
+"""Builds pdFU: the app plus pdf.js, pdf-lib, fonts, character maps and decoders, all embedded
 (gzip + base64) so the page never fetches anything else.
 
-  dist/QuickPDF.html   single file you can double-click
+  dist/pdFU.html   single file you can double-click
   site/                the installable app for the web address (index.html, manifest, offline worker, icons)
 
 Run ./get_libs.sh once first. The version is VERSION, or the QUICKPDF_VERSION environment variable."""
@@ -52,7 +52,7 @@ def sandbox_module():
 
 
 def sandbox_worker():
-    """The same sandbox as a module worker, with QuickPDF's glue (src/sandbox-worker.js): a form script that never
+    """The same sandbox as a module worker, with pdFU's glue (src/sandbox-worker.js): a form script that never
     finishes then can't freeze the page, which ends the worker."""
     return sandbox_module() + (HERE / "src" / "sandbox-worker.js").read_bytes()
 
@@ -102,7 +102,7 @@ licences.append("===== tesseract/package (tesseract.js-core 7.0.0) =====\n" + (L
                 "and the Leptonica licence (BSD-style). The English data (eng.traineddata, tessdata_best integer version) is from the "
                 "Tesseract project, under the Apache License 2.0.")
 lic_text = "\n\n".join(licences).replace("</", "<\\/")
-res_html += f'\n<script type="text/plain" id="third-party-licences">\nQuickPDF bundles the following open-source components.\n\n{lic_text}\n</script>'
+res_html += f'\n<script type="text/plain" id="third-party-licences">\npdFU bundles the following open-source components.\n\n{lic_text}\n</script>'
 
 icon_b64 = base64.b64encode((HERE / "src" / "icon.png").read_bytes()).decode()
 app_js = (HERE / "src" / "app.js").read_text()
@@ -113,7 +113,7 @@ template = (template.replace("{{RESOURCES}}", res_html).replace("{{APP_JS}}", ap
             .replace("{{RELEASE}}", RELEASE).replace("{{BUILD}}", f" (build {BUILD})" if BUILD else ""))
 
 # 1) single file
-out = HERE / "dist" / "QuickPDF.html"
+out = HERE / "dist" / "pdFU.html"
 out.parent.mkdir(exist_ok=True)
 out.write_text(template.replace("{{PWA_HEAD}}", ""), encoding="utf-8")
 print(f"wrote {out} ({out.stat().st_size / 1e6:.1f} MB, {len(resources)} embedded resources)")

@@ -1,7 +1,7 @@
-// QuickPDF offline support. The version below changes with every build, which is how the
+// pdFU offline support. The version below changes with every build, which is how the
 // browser notices that an update is available.
 const VERSION = '{{VERSION}}';
-const CACHE = 'quickpdf-' + VERSION;
+const CACHE = 'pdfu-' + VERSION;
 const FILES = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -11,7 +11,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key.startsWith('quickpdf-') && key !== CACHE) await caches.delete(key);
+    for (const key of await caches.keys()) if (key.startsWith('pdfu-') && key !== CACHE) await caches.delete(key);
     await self.clients.claim();
   })());
 });

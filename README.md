@@ -1,6 +1,10 @@
-# QuickPDF
+# pdFU
 
-A fast, simple PDF viewer and markup tool that runs in Edge or Chrome. It can also be installed as an app.
+**PDF editing. Fast. Free. For <u>U</u>.**
+
+A fast PDF viewer and editor that runs in Edge or Chrome. It can also be installed as an app.
+
+Web address: https://twapplications.github.io/pdfu/
 
 Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures that you draw, type in a handwriting font, or upload from a picture (Space places your ★ favourite), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
 
@@ -14,12 +18,12 @@ Your PDFs never leave your computer. The page opens and saves files locally and 
 
 ## Install as an app (Edge)
 
-1. Open the QuickPDF web address in Edge.
-2. Click the "App available" icon in the address bar (or **⋯ → Apps → Install QuickPDF**).
-3. QuickPDF now has its own window, Start menu entry and taskbar icon, and it works offline.
-4. To open PDFs with it, right-click a PDF → **Open with → QuickPDF**. To make it the default, go to **Settings → Apps → Default apps**, search for `.pdf`, and pick QuickPDF. The first time, Edge asks you to allow QuickPDF to open PDF files.
+1. Open the pdFU web address in Edge.
+2. Click the "App available" icon in the address bar (or **⋯ → Apps → Install pdFU**).
+3. pdFU now has its own window, Start menu entry and taskbar icon, and it works offline.
+4. To open PDFs with it, right-click a PDF → **Open with → pdFU**. To make it the default, go to **Settings → Apps → Default apps**, search for `.pdf`, and pick pdFU. The first time, Edge asks you to allow pdFU to open PDF files.
 
-When a new version is published, the app shows **"A new version of QuickPDF is ready. Restart now"**. The version number is in the **?** window.
+When a new version is published, the app shows **"A new version of pdFU is ready. Restart now"**. The version number is in the **?** window.
 
 ## Making changes
 
@@ -35,7 +39,7 @@ Building locally:
 python3 build.py
 ```
 
-This creates `dist/QuickPDF.html` (a single file you can double-click) and `site/` (the installable version).
+This creates `dist/pdFU.html` (a single file you can double-click) and `site/` (the installable version).
 
 ## Third-party code
 

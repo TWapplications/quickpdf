@@ -6,7 +6,7 @@
 <!-- Privacy rule enforced by the browser: this page may only connect to its own web address (for updates).
      Documents and signatures can never be sent to any other site. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data: blob:; connect-src 'self'; manifest-src 'self'; frame-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
-<title>QuickPDF</title>
+<title>pdFU</title>
 <link rel="icon" href="data:image/png;base64,{{ICON_B64}}">
 <meta name="app-version" content="{{VERSION}}">
 {{PWA_HEAD}}
@@ -492,7 +492,9 @@ body.tool-draw .page { cursor: crosshair; }
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; visibility: hidden; transition: opacity .15s; }
 #empty.show { opacity: 1; visibility: visible; }
 #empty .card { background: #fff; border-radius: 14px; padding: 34px 44px; text-align: center; box-shadow: 0 8px 30px #0005; max-width: 520px; }
-#empty h1 { margin: 0 0 6px; font-size: 24px; color: #1f3b63; }
+#empty h1 { margin: 0 0 2px; font-size: 30px; color: #1f3b63; letter-spacing: .01em; }
+#empty .slogan { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: #2b4a75; }
+#empty .slogan u, .about u { text-underline-offset: 2px; text-decoration-thickness: 2px; }
 #empty p { color: #555; margin: 6px 0 18px; }
 #empty .big { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 11px 26px; font-size: 15px; cursor: pointer; }
 #empty .hint { font-size: 12px; color: #888; margin-top: 16px; }
@@ -799,8 +801,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <div id="pages"></div>
   <div id="empty">
     <div class="card">
-      <h1>QuickPDF</h1>
-      <p>Fast PDF viewer and annotator.<br>Everything stays on this computer. Nothing is uploaded.</p>
+      <h1>pdFU</h1>
+      <p class="slogan">PDF editing. Fast. Free. For <u>U</u>.</p>
+      <p>Everything stays on this computer. Nothing is uploaded.</p>
       <button class="big" id="b-open2">Open a PDF</button>
       <div class="hint">…or drag a PDF onto this window. &nbsp;Press <b>?</b> for shortcuts.</div>
     </div>
@@ -1024,19 +1027,19 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <div class="set-row"><input id="set-author" placeholder="Your name" autocomplete="name" style="min-width:220px"></div>
     <label class="set-check"><input type="checkbox" id="set-print-notes"> Print the comment symbols on the pages <span class="dim">(only the small note symbols: the comment text isn't printed)</span></label></div>
   <div class="set-sec"><div class="set-h">Forms</div>
-    <label class="set-check"><input type="checkbox" id="set-scripts"> Run forms' own scripts <span class="dim">(totals, number and date formats, checks, fields that fill in from others). They run sealed off from everything but the form's fields, as in Firefox. Turned off, QuickPDF still does plain sums itself.</span></label></div>
+    <label class="set-check"><input type="checkbox" id="set-scripts"> Run forms' own scripts <span class="dim">(totals, number and date formats, checks, fields that fill in from others). They run sealed off from everything but the form's fields, as in Firefox. Turned off, pdFU still does plain sums itself.</span></label></div>
   <div class="set-sec"><div class="set-h">Unsaved work</div>
-    <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(QuickPDF always keeps a copy of unsaved changes in case Edge crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div>
+    <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case Edge crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div>
   <div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
     <div class="set-row"><button id="set-folders">Quick saving folders…</button></div></div>
-  <div class="row about"><span><b>QuickPDF</b> · Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
+  <div class="row about"><span><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
     <span class="grow"></span><button class="primary" id="set-close">Close</button></div>
 </dialog>
 <dialog id="dlg-folders">
   <h2>Quick saving</h2>
-  <p class="fs-intro">Edge asks <b>"Save changes to … ?"</b> before QuickPDF may change a file. To skip that, add the folder where you keep
+  <p class="fs-intro">Edge asks <b>"Save changes to … ?"</b> before pdFU may change a file. To skip that, add the folder where you keep
     your PDFs. Files in it, and in all its subfolders, then save straight away.</p>
-  <p class="hint">Edge asks once to allow the folder, and may ask again once each time you start QuickPDF. If it offers
+  <p class="hint">Edge asks once to allow the folder, and may ask again once each time you start pdFU. If it offers
     <b>"Allow on every visit"</b>, choose that and it stops asking.</p>
   <ul id="folder-list"></ul>
   <div class="row"><button class="primary" id="folders-add">Add folder…</button><span class="grow"></span>
@@ -1080,15 +1083,15 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Forms</td><td>PDFs with fill-in fields (shown with a light blue tint): click a field and type, tick boxes with a click, Tab goes to the next field. Saving fills in the real form, so Adobe and others see your answers</td></tr>
     <tr><td>Form</td><td>Form (top left) prepares a fill-in form: pick Text, Multi-line, Tick box, Radio button, Drop-down, Date or Signature in the bar, then click on the page or drag a box. Names come from the words next to each field (rename them at the right). Fields with the same name share one answer; radio buttons placed one after another form a group. Ctrl+D duplicates (for table rows). New fields copy the font, size, colour, border and fill of the nearest field already there, so boxes added to an existing form match it; change them in the panel (Font: Helvetica, Times, Courier, or a font the form already includes). Done writes real form fields that Adobe, Edge and phones can fill in; Ctrl+Z undoes it. Fields from other programs can be moved, renamed or deleted too</td></tr>
     <tr><td>Tab order</td><td>In Prepare form, Tab order (in the bar) numbers the fields in the order the Tab key visits them. Pick Rows (left to right, then down) or Columns, or click the fields one after another to set your own order: the first click on a page makes that field number 1. Esc goes back to the fields; Done writes the order into the form</td></tr>
-    <tr><td>Sums &amp; formulas</td><td>In Prepare form, click a text field and use Numbers and sums at the right. Format: Number lets only numbers be typed and shows them with the decimals, currency (£ $ €) and 1,000s you choose. Value: Sum, Product, Average, Smallest or Largest works it out from other fields (Pick the fields on the page, then click them); Formula takes things like Qty1 * Price1 + Qty2 * Price2 (click fields to put their names in). Worked-out fields are locked so nobody types over them. Ctrl+D on a table row copies its sums for the new row, and a total of the row above adds up the new one too. Adobe and Edge do the sums as people type, and so does QuickPDF</td></tr>
+    <tr><td>Sums &amp; formulas</td><td>In Prepare form, click a text field and use Numbers and sums at the right. Format: Number lets only numbers be typed and shows them with the decimals, currency (£ $ €) and 1,000s you choose. Value: Sum, Product, Average, Smallest or Largest works it out from other fields (Pick the fields on the page, then click them); Formula takes things like Qty1 * Price1 + Qty2 * Price2 (click fields to put their names in). Worked-out fields are locked so nobody types over them. Ctrl+D on a table row copies its sums for the new row, and a total of the row above adds up the new one too. Adobe and Edge do the sums as people type, and so does pdFU</td></tr>
     <tr><td>Bookmarks</td><td>The Bookmarks tab (next to Pages) shows a PDF's clickable table of contents; click one to go there. <b>Ctrl+B</b> or + Add adds one for the spot you're looking at (select a heading first to use its words). Double-click or F2 renames, Del deletes, drag to reorder (drop onto the middle of another to put it inside). Saved as real PDF bookmarks that Adobe, Edge and phones show</td></tr>
     <tr><td>Passwords</td><td>A PDF that needs a password asks for it when it opens, and stays protected with the same password when you save. Click the lock at the bottom right to add, change or remove a password. Limits the author set (no printing, no changes…) are kept; to go past them, type the permissions password when asked</td></tr>
     <tr><td>Signed PDFs</td><td>A PDF with a digital signature (certificate) shows 🔏 at the bottom right. Save asks first, because saving over it makes the signature show as invalid: Save as a copy keeps the signed original untouched</td></tr>
-    <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If Edge closes, crashes or the computer restarts before you save, QuickPDF offers them back the next time it opens</td></tr>
+    <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If Edge closes, crashes or the computer restarts before you save, pdFU offers them back the next time it opens</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
   </table>
-  <div class="row about"><span><b>QuickPDF</b> · Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
+  <div class="row about"><span><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
     <span class="grow"></span><button class="primary" id="help-close">Close</button></div>
 </dialog>
 
@@ -1132,7 +1135,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
       <p class="pr-hint" id="pr-okeep"></p>
     </div>
   </div>
-  <p class="pr-note">Saved with AES-256 encryption, which Adobe, Edge, Chrome, Mac Preview and phones all open. Keep the password somewhere safe: if it is forgotten, nobody can open the file, QuickPDF included. Changes here take effect when you save.</p>
+  <p class="pr-note">Saved with AES-256 encryption, which Adobe, Edge, Chrome, Mac Preview and phones all open. Keep the password somewhere safe: if it is forgotten, nobody can open the file, pdFU included. Changes here take effect when you save.</p>
   <p class="err" id="pr-err"></p>
   <div class="row"><span class="grow"></span><button id="pr-cancel">Cancel</button><button class="primary" id="pr-ok">OK</button></div>
 </dialog>
@@ -1189,7 +1192,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </dialog>
 <dialog id="dlg-recover">
   <h2>Recover unsaved work?</h2>
-  <p class="rec-intro">QuickPDF closed before these changes were saved (Edge was closed, crashed, or the computer restarted).</p>
+  <p class="rec-intro">pdFU closed before these changes were saved (Edge was closed, crashed, or the computer restarted).</p>
   <div id="rec-list"></div>
   <div class="row"><span class="grow rec-note">Recovered work opens as unsaved: save it to keep it.</span><button id="rec-later" title="Close this. You'll be asked again next time">Decide later</button></div>
 </dialog>
@@ -1221,7 +1224,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="hl-menu" role="menu"></div>
 <div id="pen-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="update"><span>A new version of QuickPDF is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
+<div id="update"><span>A new version of pdFU is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
 {{RESOURCES}}
 <script>

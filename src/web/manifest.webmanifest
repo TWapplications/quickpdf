@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "QuickPDF",
-  "short_name": "QuickPDF",
-  "description": "A fast, simple PDF viewer and markup tool.",
+  "name": "pdFU",
+  "short_name": "pdFU",
+  "description": "PDF editing. Fast. Free. For U.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
