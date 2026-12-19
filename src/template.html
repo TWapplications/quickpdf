@@ -614,6 +614,10 @@ dialog .row .grow { flex: 1; }
 #dlg-stampnew .swatch.custom.on span { display: none; }
 #dlg-stampnew .swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
 #dlg-stampnew .sn-border { display: flex; gap: 14px; align-items: center; }
+#sn-preview.over-sig, #sn-preview.dragging { cursor: move; }
+#sn-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#sn-sigmove.off { display: none; }
+#sn-sigmove .lbl { font-size: 12px; }
 #sn-preview { min-height: 160px; max-height: 360px; overflow: auto; display: flex; align-items: center; justify-content: safe center; background: #f4f5f7; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px; }
 #sn-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 6px; }
 #sn-del { color: #c62828; }
@@ -939,6 +943,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
       <span>On the line</span><div id="sn-withsig-row" class="sn-inline"><select id="sn-sig"></select></div>
       <span></span><div id="sn-signote"></div>
       <span>Size</span><div id="sn-sigsize-row" class="sn-inline"><input type="range" id="sn-sigsize" min="50" max="300" step="5"><span id="sn-sigsize-val" class="lbl"></span></div>
+      <span>Position</span><div id="sn-sigmove" class="sn-inline"><button type="button" id="sn-sig-reset" title="Back on the middle of the line">Reset</button><span class="lbl">Drag it in the preview; arrow keys nudge it</span></div>
     </div>
     <div class="sn-sec">Look</div>
     <div class="sn-grid">

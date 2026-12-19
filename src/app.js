@@ -410,6 +410,10 @@ function stampParts(it) {
       let h = hMax, w = h * a;
       if (w > wMax) { w = wMax; h = w / a; }
       sig = { x: x1 + (x2 - x1 - w) / 2, y: base + 0.18 * u - h, w, h };
+      if (it.sigDx || it.sigDy) {                 // moved by hand in the stamp maker; its middle stays inside the stamp
+        const mx = clamp(sig.x + w / 2 + (it.sigDx || 0) * u * sx, it.x, it.x + it.w), my = clamp(sig.y + h / 2 + (it.sigDy || 0) * u, it.y, it.y + it.h);
+        sig.x = mx - w / 2; sig.y = my - h / 2;
+      }
     }
   }
   return { borders, texts, rule, sig };
@@ -466,6 +470,8 @@ function stampFromDesign(d, withSigData = true) {
   const sig = d.sigLine && d.withSig && withSigData ? (sigById(d.sigId) || sigById(S.sigs.fav) || S.sigs.items[0]) : null;
   if (sig) {
     out.sigAspect = sig.aspect; out.sigColor = S.colors.signature;
+    if (d.sigDx) out.sigDx = d.sigDx;
+    if (d.sigDy) out.sigDy = d.sigDy;
     if (sig.img) { S.images[sig.imgKey] = sig.img; out.img = sig.imgKey; } else out.sigStrokes = sig.strokes;
   }
   return out;
@@ -1255,8 +1261,8 @@ function itemSvg(it, z, inline = false) {
         `textLength="${t.w}" lengthAdjust="${t.ls ? 'spacing' : 'spacingAndGlyphs'}" ${t.outline ? `fill="none" stroke="${c}" stroke-width="${t.f * 0.035}"` : `fill="${t.color || c}"`}>${esc(t.t)}</text>`;
       if (P_.rule) out += `<line x1="${P_.rule.x1}" y1="${P_.rule.y}" x2="${P_.rule.x2}" y2="${P_.rule.y}" stroke="${c}" stroke-width="${P_.rule.sw}"${P_.rule.dash ? ` stroke-dasharray="${P_.rule.dash.join(' ')}"` : ''}/>`;
       const g = P_.sig;
-      if (g && it.img) out += `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" preserveAspectRatio="none"/>`;
-      else if (g) out += `<path d="${sigPath(it.sigStrokes, g.x, g.y, g.w, g.h)}" fill="none" stroke="${it.sigColor || '#0d2a8a'}" stroke-width="${Math.max(0.5, g.w / 110)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if (g && it.img) out += `<image class="st-sig" href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" preserveAspectRatio="none"/>`;
+      else if (g) out += `<path class="st-sig" d="${sigPath(it.sigStrokes, g.x, g.y, g.w, g.h)}" fill="none" stroke="${it.sigColor || '#0d2a8a'}" stroke-width="${Math.max(0.5, g.w / 110)}" stroke-linecap="round" stroke-linejoin="round"/>`;
       return it.ink ? `<g opacity="${it.ink}" style="mix-blend-mode:multiply">${out}</g>` : out;      // ink: see-through, darkens what's under it
     }
     case 'signature':
@@ -2666,6 +2672,9 @@ function stampCreatorUpdate() {
   $('#sn-ink-val').textContent = c.ink >= 1 ? 'Solid' : Math.round(c.ink * 100) + '%';
   $('#sn-sigsize-row').classList.toggle('off', !c.sigLine);
   $('#sn-sigsize-val').textContent = $('#sn-sigsize').value + '%';
+  $('#sn-sigmove').classList.toggle('off', !c.withSig);
+  $('#sn-sig-reset').disabled = !(c.sigDx || c.sigDy);
+  $('#sn-preview').tabIndex = c.withSig ? 0 : -1;
   if (snSizeTouched) c.h = +$('#sn-size').value; else $('#sn-size').value = Math.round(designH(c));
   $('#sn-size-val').textContent = sizeText(designH(c)) + ' tall';
   $('#sn-date-opts').classList.toggle('off', !c.date);
@@ -2685,6 +2694,46 @@ function stampCreatorUpdate() {
   $('#sn-preview').innerHTML = stampPreviewSvg({ ...c, main: c.main || 'WORDING' }, 0, 0, true, designH(c) * 4 / 3);   // true size: 1 pt = 4/3 screen px
 }
 let snSizeTouched = false;
+// Moving the signature: drag it in the preview, or click the preview and use the arrow keys.
+// The offset is in stamp units (the main wording's size), so it stays right when the stamp is made bigger or smaller.
+const snUnitPx = () => designH(creating) * 4 / 3 / stampLayout(stampFromDesign(creating)).hu;
+function snMoveSig(dxPx, dyPx, from) {              // screen pixels, turned back by the stamp's angle
+  const r = ((stampFromDesign(creating, false).rot || 0) * Math.PI) / 180, k = snUnitPx();
+  const ux = (dxPx * Math.cos(r) + dyPx * Math.sin(r)) / k, uy = (-dxPx * Math.sin(r) + dyPx * Math.cos(r)) / k;
+  creating.sigDx = +clamp((from?.[0] ?? creating.sigDx ?? 0) + ux, -20, 20).toFixed(3);
+  creating.sigDy = +clamp((from?.[1] ?? creating.sigDy ?? 0) + uy, -10, 10).toFixed(3);
+  if (Math.abs(creating.sigDx) < 0.01) delete creating.sigDx;
+  if (Math.abs(creating.sigDy) < 0.01) delete creating.sigDy;
+  stampCreatorUpdate();
+}
+function snOverSig(e) {
+  const g = creating?.withSig && $('#sn-preview .st-sig');
+  if (!g) return false;
+  const b = g.getBoundingClientRect(), pad = 8;
+  return e.clientX > b.left - pad && e.clientX < b.right + pad && e.clientY > b.top - pad && e.clientY < b.bottom + pad;
+}
+let snDrag = null;
+$('#sn-preview').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !snOverSig(e)) return;
+  e.preventDefault(); $('#sn-preview').focus({ preventScroll: true });
+  snDrag = { x: e.clientX, y: e.clientY, from: [creating.sigDx || 0, creating.sigDy || 0] };
+  $('#sn-preview').setPointerCapture(e.pointerId); $('#sn-preview').classList.add('dragging');
+});
+$('#sn-preview').addEventListener('pointermove', (e) => {
+  if (!snDrag) { $('#sn-preview').classList.toggle('over-sig', snOverSig(e)); return; }
+  snMoveSig(e.clientX - snDrag.x, e.clientY - snDrag.y, snDrag.from);
+});
+const snDragEnd = () => { snDrag = null; $('#sn-preview').classList.remove('dragging'); };
+$('#sn-preview').addEventListener('pointerup', snDragEnd);
+$('#sn-preview').addEventListener('pointercancel', snDragEnd);
+$('#sn-preview').addEventListener('keydown', (e) => {
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!d || !creating?.withSig) return;
+  e.preventDefault();
+  const step = e.shiftKey ? 5 : 1;                 // a screen pixel at a time, five with Shift
+  snMoveSig(d[0] * step, d[1] * step);
+});
+$('#sn-sig-reset').onclick = () => { delete creating.sigDx; delete creating.sigDy; stampCreatorUpdate(); };
 $('#stamp-new-form').addEventListener('input', (e) => {
   if (e.target.id === 'sn-size') snSizeTouched = true;
   if (e.target.id === 'sn-rot-num') { const v = Math.round(+e.target.value); if (!Number.isFinite(v) || e.target.value === '') return; $('#sn-rot').value = clamp(v, -180, 180); }
