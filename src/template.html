@@ -75,6 +75,12 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #dlg-pass .err, #dlg-protect .err { color: #c62828; font-size: 13px; min-height: 1.2em; margin: 4px 0 8px; }
 #dlg-protect { width: min(500px, 94vw); }
 #dlg-ocr { width: min(480px, 94vw); }
+#dlg-shrink { width: min(460px, 94vw); } #sh-now { margin: 0 0 10px; }
+#dlg-shrink .sh-opt { display: flex; gap: 8px; align-items: baseline; margin: 7px 0; cursor: pointer; }
+#dlg-shrink .sh-hint { color: #777; font-size: 12.5px; } #dlg-shrink p.sh-hint { margin: 12px 0 0; line-height: 1.45; }
+#sh-bar { height: 8px; background: #e6eaf0; border-radius: 4px; overflow: hidden; margin: 6px 0 8px; }
+#sh-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+#sh-msg { margin: 0; min-height: 1.3em; font-size: 13.5px; color: #333; }
 #dlg-pics { width: min(440px, 94vw); } #pics-text { margin: 0 0 6px; line-height: 1.45; }
 #dlg-ocr .ocr-intro { margin: 0 0 12px; color: #444; font-size: 13.5px; line-height: 1.45; }
 #dlg-ocr .ocr-opt { display: flex; gap: 8px; align-items: baseline; margin: 7px 0; cursor: pointer; }
@@ -270,7 +276,7 @@ body.form-tabs .page, body.form-tabs .page .textLayer span, body.form-pick .page
 #form-panel .fp-calcmsg { margin-top: 4px; }
 #form-panel > textarea { display: block; width: 100%; box-sizing: border-box; }
 body.form-mode .forms { display: none; }
-body.form-mode :is(#tools, #b-open, #b-pages, #b-hf, #b-ocr, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
+body.form-mode :is(#tools, #b-open, #b-pages, #b-hf, #b-ocr, #b-shrink, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
 body.form-mode #b-form { background: var(--accent); color: #fff; }
 #dlg-recover { width: min(560px, 94vw); }
 #dlg-recover h2 { margin: 0 0 6px; font-size: 18px; }
@@ -689,6 +695,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-form" title="Prepare form: add fill-in fields (text boxes, tick boxes, lists, dates, signature boxes) or change the ones there">Form</button>
     <button class="btn" id="b-hf" title="Header &amp; footer: page numbers, document number, revision, date… on every page">Header &amp; footer</button>
     <button class="btn" id="b-ocr" title="OCR, recognise text: read the words on scanned pages so you can find, select and copy them (the pages look the same)">OCR</button>
+    <button class="btn" id="b-shrink" title="Shrink: make the file smaller, for email. Big scans and photos are saved at less detail; you choose how much">Shrink</button>
   </div>
   <div class="grp tools">
     <span class="cap">Tools</span>
@@ -1006,6 +1013,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Pages</td><td>Pages (top left) shows every page: drag to put them in order (Ctrl/Shift-click to move several), + Blank page, + Pages from PDF (or drag PDFs in from Explorer), Turn left / right ([ ]), Duplicate, Remove (Del). Annotations turn with their page. Done applies it, Ctrl+Z undoes it</td></tr>
     <tr><td>Pictures</td><td>Open or drop PNG and JPG pictures (also GIF, WebP, BMP) and they become a PDF: one page each, at their real size when the picture records it (scans), else on a sheet of paper. Several at once: one PDF in name order, or one each. In Pages you can add pictures as pages. Then OCR reads their words</td></tr>
     <tr><td>Paste a picture</td><td>Ctrl+V with a picture copied (a screenshot from Win+Shift+S, a picture copied from a web page, email or document, or a picture file copied in Explorer) puts it on the page you're looking at: drag to move it, drag a corner to resize it. With no PDF open it becomes a new PDF; in Pages it becomes a new page</td></tr>
+    <tr><td>Shrink</td><td>Shrink (top left) makes the file smaller, for email: big scans and photos are saved at less detail, from "A little smaller" to "Smallest". Text, fields and markups stay sharp. Look it over, Ctrl+Z puts it back; Save as keeps the original too</td></tr>
     <tr><td>OCR</td><td>OCR (top left) reads the words on scanned pages and adds them as hidden text under the picture, so Find, selecting, copying and Edit text work on scans. The pages look the same. English; runs on this computer, nothing is sent anywhere. Ctrl+Z takes it out</td></tr>
     <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
@@ -1079,6 +1087,16 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   </div>
   <div id="ocr-prog"><div id="ocr-bar"><i></i></div><p id="ocr-msg"></p></div>
   <div class="row"><span class="grow"></span><button id="ocr-cancel">Cancel</button><button class="primary" id="ocr-ok">Start</button></div>
+</dialog>
+<dialog id="dlg-shrink">
+  <h2>📦 Shrink this PDF</h2>
+  <p id="sh-now"></p>
+  <div id="sh-choose">
+    <div id="sh-levels"></div>
+    <p class="sh-hint">Scans and photos are saved at less detail. Text, form fields and markups stay sharp. You can look it over before saving, and Ctrl+Z puts it back. Use <b>Save as</b> to keep the original too.</p>
+  </div>
+  <div id="sh-prog"><div id="sh-bar"><i></i></div><p id="sh-msg"></p></div>
+  <div class="row"><span class="grow"></span><button id="sh-cancel">Cancel</button><button class="primary" id="sh-ok">Shrink</button></div>
 </dialog>
 <dialog id="dlg-pics">
   <h2>📄 Pictures to PDF</h2>

@@ -6,6 +6,8 @@ Tools: text, highlight, box and circle outlines, line, underline, arrow, signatu
 
 Pictures (PNG, JPG, GIF, WebP, BMP) open as PDFs, one page each. OCR reads the words on scanned pages (English, using Tesseract inside the page) and adds them as hidden text, so you can find, select and copy them.
 
+Shrink makes a PDF smaller for email: big scans and photos are saved at less detail (four levels), and the file is packed tightly.
+
 Your PDFs never leave your computer. The page opens and saves files locally and sends nothing anywhere. Signatures are kept in the browser's storage on your PC.
 
 ## Install as an app (Edge)

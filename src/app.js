@@ -1369,7 +1369,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf', '#b-ocr'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf', '#b-ocr', '#b-shrink'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
@@ -5120,6 +5120,152 @@ async function ocrHint(token) {              // just opened a scan: say there's 
   else toast('This PDF looks like a scan', 'OCR (top bar) reads its words so you can find and copy them', 6000);
 }
 
+/* ============================== Shrink: a smaller file for email ============================== */
+// Big PDFs are nearly always big pictures: scans and photos at far more detail than a screen or a printer
+// needs. Each picture is scaled down to the chosen detail (dots per inch at full-page size) and saved as a
+// JPEG at the chosen quality; qpdf then packs the rest tightly. Text, fields and drawings stay as they are.
+const SHRINK_LEVELS = {
+  light: { dpi: 200, q: 0.8, label: 'A little smaller', note: 'pictures stay sharp' },
+  email: { dpi: 150, q: 0.7, label: 'Good for email', note: 'looks the same on screen and printed' },
+  small: { dpi: 110, q: 0.55, label: 'Smaller', note: 'scanned text still easy to read' },
+  tiny: { dpi: 80, q: 0.45, label: 'Smallest', note: 'pictures get soft; small print can blur' },
+};
+const fmtSize = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
+async function inflate(bytes) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()); }
+function unpredictPng(raw, bpp, rowLen, h) {    // PNG row filters (PDF Predictor 10-15)
+  const out = new Uint8Array(rowLen * h);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (rowLen + 1)], src = y * (rowLen + 1) + 1, o = y * rowLen;
+    for (let x = 0; x < rowLen; x++) {
+      const a = x >= bpp ? out[o + x - bpp] : 0, b = y ? out[o - rowLen + x] : 0, c = x >= bpp && y ? out[o - rowLen + x - bpp] : 0;
+      let v = raw[src + x];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      out[o + x] = v;
+    }
+  }
+  return out;
+}
+function imageColours(ctx, cs) {                // 1 (grey) or 3 (RGB) colour parts, or 0 for kinds left alone
+  const P = PDFLib, N = P.PDFName.of;
+  cs = ctx.lookup(cs);
+  if (cs === N('DeviceGray')) return 1;
+  if (cs === N('DeviceRGB')) return 3;
+  if (cs instanceof P.PDFArray && cs.size()) {
+    const kind = ctx.lookup(cs.get(0));
+    if (kind === N('CalGray')) return 1;
+    if (kind === N('CalRGB')) return 3;
+    if (kind === N('ICCBased')) { const n = ctx.lookup(cs.get(1))?.dict?.lookup(N('N')); const v = n?.asNumber?.(); return v === 1 || v === 3 ? v : 0; }
+  }
+  return 0;
+}
+async function shrinkImages(doc, lvl, progress) {
+  const P = PDFLib, N = P.PDFName.of, ctx = doc.context;
+  const longest = Math.max(...doc.getPages().map((p) => { const { width, height } = p.getSize(); return Math.max(width, height); }));
+  const maxDim = Math.round(lvl.dpi * longest / 72);   // a picture covering the biggest page at the chosen detail
+  const images = [], masks = new Set();
+  for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
+    if (!(obj instanceof P.PDFRawStream) || obj.dict.get(N('Subtype')) !== N('Image')) continue;
+    images.push([ref, obj]);
+    for (const k of ['SMask', 'Mask']) { const m = obj.dict.get(N(k)); if (m instanceof P.PDFRef) masks.add(m.tag); }
+  }
+  let changed = 0;
+  for (let i = 0; i < images.length; i++) {
+    progress(i, images.length);
+    const [ref, s] = images[i], d = s.dict, num = (k) => d.lookup(N(k))?.asNumber?.();
+    try {
+      if (masks.has(ref.tag) || s.contents.length < 20000 || d.lookup(N('ImageMask')) === P.PDFBool.True || d.get(N('Decode')) ||
+          d.lookup(N('Mask')) instanceof P.PDFArray || num('BitsPerComponent') !== 8) continue;
+      let filter = d.lookup(N('Filter'));
+      if (filter instanceof P.PDFArray) filter = filter.size() === 1 ? ctx.lookup(filter.get(0)) : null;
+      const w = num('Width'), h = num('Height'), colours = imageColours(ctx, d.get(N('ColorSpace')));
+      if (!w || !h || !colours || (filter !== undefined && filter !== N('DCTDecode') && filter !== N('FlateDecode'))) continue;   // none: plain pixels
+      const f = Math.min(1, maxDim / Math.max(w, h)), nw = Math.max(1, Math.round(w * f)), nh = Math.max(1, Math.round(h * f));
+      const opts = { resizeWidth: nw, resizeHeight: nh, resizeQuality: 'high' };
+      let bmp;
+      if (filter === N('DCTDecode')) bmp = await createImageBitmap(new Blob([s.contents], { type: 'image/jpeg' }), opts);
+      else {
+        let raw = filter ? await inflate(s.contents) : s.contents;
+        const parms = ctx.lookup(d.get(N('DecodeParms'))), pred = parms?.lookup?.(N('Predictor'))?.asNumber?.() || 1;
+        if (pred === 2) continue;                       // TIFF predictor: rare, left alone
+        if (pred >= 10) raw = unpredictPng(raw, colours, w * colours, h);
+        if (raw.length < w * h * colours) continue;
+        const rgba = new Uint8ClampedArray(w * h * 4);
+        for (let p = 0, q = 0; p < w * h; p++, q += colours) {
+          rgba[p * 4] = raw[q]; rgba[p * 4 + 1] = raw[colours === 3 ? q + 1 : q]; rgba[p * 4 + 2] = raw[colours === 3 ? q + 2 : q]; rgba[p * 4 + 3] = 255;
+        }
+        bmp = await createImageBitmap(new ImageData(rgba, w, h), opts);
+      }
+      const c = document.createElement('canvas');
+      c.width = nw; c.height = nh;
+      const g = c.getContext('2d', { alpha: false });
+      g.fillStyle = '#fff'; g.fillRect(0, 0, nw, nh); g.drawImage(bmp, 0, 0);
+      bmp.close();
+      const jpg = new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/jpeg', lvl.q))).arrayBuffer());
+      c.width = c.height = 0;
+      if (jpg.length > s.contents.length * 0.9) continue;          // not worth losing quality for
+      const nd = ctx.obj({});
+      for (const [k, v] of d.entries()) if (!['Filter', 'DecodeParms', 'Length', 'Width', 'Height', 'ColorSpace', 'BitsPerComponent'].includes(k.asString().slice(1))) nd.set(k, v);
+      nd.set(N('Filter'), N('DCTDecode')); nd.set(N('Width'), P.PDFNumber.of(nw)); nd.set(N('Height'), P.PDFNumber.of(nh));
+      nd.set(N('ColorSpace'), N('DeviceRGB')); nd.set(N('BitsPerComponent'), P.PDFNumber.of(8));
+      ctx.assign(ref, P.PDFRawStream.of(nd, jpg));
+      changed++;
+    } catch (e) { console.warn('Left a picture as it was', e); }
+    if (i % 4 === 3) await sleep(0);
+  }
+  return { images: images.length, changed };
+}
+async function shrinkBytes(src, lvl, progress) {
+  const doc = await PDFLib.PDFDocument.load(src, { updateMetadata: false });
+  const r = await shrinkImages(doc, lvl, progress);
+  progress(1, 1, 'Packing the file…');
+  let best = await doc.save({ useObjectStreams: true });
+  try {                                          // qpdf: drops leftovers, packs the rest as tightly as it goes
+    const q = await qpdf(['--object-streams=generate', '--recompress-flate', '--compression-level=9', '/in.pdf', '/out.pdf'], best);
+    if (q.bytes && q.bytes.length < best.length) best = q.bytes;
+  } catch (e) { console.warn(e); }
+  return { ...r, bytes: best };
+}
+function openShrink() {
+  if (!S.pdf) return;
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then shrink.`, 6000); return; }
+  const d = $('#dlg-shrink'), size = S.baseBytes.length;
+  $('#sh-now').textContent = `This PDF is ${fmtSize(size)}.` + (size > 20e6 ? ' Outlook and Gmail take attachments up to about 20–25 MB.' : '');
+  $('#sh-levels').innerHTML = Object.entries(SHRINK_LEVELS).map(([k, l]) =>
+    `<label class="sh-opt"><input type="radio" name="sh-level" value="${k}"${k === 'email' ? ' checked' : ''}> <span><b>${l.label}</b> <span class="sh-hint">${l.note}</span></span></label>`).join('');
+  $('#sh-choose').style.display = ''; $('#sh-prog').style.display = 'none'; $('#sh-ok').style.display = ''; $('#sh-cancel').disabled = false;
+  $('#sh-ok').onclick = () => runShrink(d, SHRINK_LEVELS[d.querySelector('input[name="sh-level"]:checked').value]);
+  $('#sh-cancel').onclick = () => d.close();
+  d.oncancel = (e) => { if ($('#sh-cancel').disabled) e.preventDefault(); };
+  d.showModal();
+}
+async function runShrink(d, lvl) {
+  const token = S.docToken, pdf = S.pdf, bar = $('#sh-bar i'), msg = $('#sh-msg');
+  $('#sh-choose').style.display = 'none'; $('#sh-prog').style.display = ''; $('#sh-ok').style.display = 'none'; $('#sh-cancel').disabled = true;
+  const progress = (i, n, text) => { bar.style.width = (100 * i / Math.max(1, n)).toFixed(1) + '%'; msg.textContent = text || `Shrinking pictures… ${i + 1} of ${n}`; };
+  progress(0, 1, 'Looking at the pictures…');
+  try {
+    const src = await currentBytes(), before = S.baseBytes.length;
+    const r = await shrinkBytes(src, lvl, progress);
+    d.close();
+    if (S.pdf !== pdf || token !== S.docToken) return;
+    if (before - r.bytes.length < Math.max(before * 0.05, 50e3)) {      // a few percent or a few KB: not worth a change
+      toast('Already about as small as it gets', r.images ? 'its pictures are already compact' : 'it has no big pictures to shrink', 4500, true);
+      return;
+    }
+    const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
+    const page = currentPage();
+    await loadBaseBytes(r.bytes, S.items);
+    S.undo.push(undoEntry); S.redo = [];
+    goToPage(page);
+    toast(`📦 ${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} shrunk`, 6000);
+    status('Look over the pages: Ctrl+Z puts the full quality back. Save as keeps the original file as it was.', 10000);
+  } catch (e) {
+    d.close(); console.error(e);
+    alert('Could not shrink this PDF:\n' + e.message);
+  }
+}
+
 /* ============================== Header & footer ============================== */
 // One set of settings for the whole document (S.hf), drawn on every page it applies to, on screen and
 // when saving. Page numbers are worked out as pages are drawn, so they stay right after pages move.
@@ -5421,6 +5567,7 @@ function hfApply(next) {
 function wireHeaderFooter() {
   $('#b-hf').onclick = openHeaderFooter;
   $('#b-ocr').onclick = openOcr;
+  $('#b-shrink').onclick = openShrink;
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
   for (const k of HF_SLOTS) $('#hf-' + k).addEventListener('focus', () => (hfFocus = k));
