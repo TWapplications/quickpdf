@@ -105,11 +105,12 @@ lic_text = "\n\n".join(licences).replace("</", "<\\/")
 res_html += f'\n<script type="text/plain" id="third-party-licences">\npdFU bundles the following open-source components.\n\n{lic_text}\n</script>'
 
 icon_b64 = base64.b64encode((HERE / "src" / "icon.png").read_bytes()).decode()
+logo_b64 = base64.b64encode((HERE / "src" / "icon-192.png").read_bytes()).decode()   # the start screen's logo: sharp on any screen
 app_js = (HERE / "src" / "app.js").read_text()
 assert "</script" not in app_js
 template = (HERE / "src" / "template.html").read_text()
 template = (template.replace("{{RESOURCES}}", res_html).replace("{{APP_JS}}", app_js)
-            .replace("{{ICON_B64}}", icon_b64).replace("{{VERSION}}", VERSION)
+            .replace("{{ICON_B64}}", icon_b64).replace("{{LOGO_B64}}", logo_b64).replace("{{VERSION}}", VERSION)
             .replace("{{RELEASE}}", RELEASE).replace("{{BUILD}}", f" (build {BUILD})" if BUILD else ""))
 
 # 1) single file

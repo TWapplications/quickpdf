@@ -492,11 +492,11 @@ body.tool-draw .page { cursor: crosshair; }
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; visibility: hidden; transition: opacity .15s; }
 #empty.show { opacity: 1; visibility: visible; }
 #empty .card { background: #fff; border-radius: 14px; padding: 36px 48px; text-align: center; box-shadow: 0 8px 30px #0005; max-width: 580px; }
-#empty .brand { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 0 0 6px; }
-#empty .brand img { width: 60px; height: 60px; }
-#empty h1 { margin: 0; font-size: 58px; line-height: 1; font-weight: 800; color: #1f3b63; letter-spacing: -.02em; }
-#empty h1 span { color: #e53935; }
-#empty .slogan { margin: 0 0 14px; font-size: 21px; font-weight: 600; color: #2b4a75; }
+#empty .brand { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 12px; }
+#empty .brand img { width: 68px; height: 68px; margin-top: 2px; }
+#empty h1 { margin: 0; font-size: 58px; line-height: 1; font-weight: 800; color: #436cc0; letter-spacing: -.02em; }   /* the icon's blue */
+#empty h1 span { color: #e23b3b; }                                                                                       /* and its red */
+#empty .slogan { margin: 0 0 14px; font-size: 18px; font-weight: 600; color: #2f4f86; }
 #empty .slogan u, .about u { text-underline-offset: 2px; text-decoration-thickness: 2px; }
 #empty p { color: #555; margin: 6px 0 18px; }
 #empty .big { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 11px 26px; font-size: 15px; cursor: pointer; }
@@ -804,7 +804,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <div id="pages"></div>
   <div id="empty">
     <div class="card">
-      <div class="brand"><img src="data:image/png;base64,{{ICON_B64}}" alt=""><h1>pd<span>FU</span></h1></div>
+      <div class="brand"><img src="data:image/png;base64,{{LOGO_B64}}" alt=""><h1>pd<span>FU</span></h1></div>
       <p class="slogan">PDF editing. Fast. Free. For <u>U</u>.</p>
       <p>Everything stays on this computer. Nothing is uploaded.</p>
       <button class="big" id="b-open2">Open a PDF</button>
