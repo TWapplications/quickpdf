@@ -13,13 +13,13 @@
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
   ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', ''],
-  ['pen', 'Pen', ''], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['note', 'Comment', 'O'], ['hide', 'Hide', ''],
+  ['pen', 'Pen', 'P'], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['note', 'Comment', 'O'], ['hide', 'Hide', ''],
 ];
 const HIDES = [                       // the Hide ▾ drop-down: draw a box, or select the words to cover
   ['whiteout', 'Whiteout – Draw', 'W'], ['whiteoutsel', 'Whiteout – Select text', 'Q'],
   ['redact', 'Redact – Draw', 'X'], ['redactsel', 'Redact – Select text', 'Z'],
 ];
-const HLS = [['highlight', 'Highlight – Draw', 'G'], ['highlightsel', 'Highlight – Select text', 'F']];   // the Highlight ▾ drop-down
+const HLS = [['highlight', 'Highlight – Box', 'G'], ['highlightsel', 'Highlight – Select text', 'F'], ['hlpen', 'Highlight – Draw', 'I']];   // the Highlight ▾ drop-down
 // select-text tools -> the kind of box they make
 const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
 const SHAPES = [                    // the Shapes ▾ drop-down, in two columns (null = gap at the end of the first)
@@ -27,15 +27,14 @@ const SHAPES = [                    // the Shapes ▾ drop-down, in two columns 
   ['check', 'Check mark', 'Y'], ['cross', 'Cross', 'N'], ['bubble', 'Speech bubble', 'B'], ['cloud', 'Revision cloud', 'K'], ['marker', 'Numbered marker', 'M'],
 ];
 const SHAPE_COL1 = 4, SHAPE_ROWS = 5;            // first column: the outlines; second: the click-to-place marks
-const PENS = [['pen', 'Pen', 'P'], ['hlpen', 'Highlighter pen', 'I']];      // the Pen ▾ drop-down
-const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS, ...PENS].filter((t) => t[2]);
+const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS].filter((t) => t[2]);
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
   text: 'Text: click where you want to type. Esc or click elsewhere to finish',
   edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
-  highlight: 'Highlight – Draw: drag a see-through box over anything',
+  highlight: 'Highlight – Box: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
   rect: 'Box: drag an outline (hold Shift for a square). Corners in Style rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
@@ -43,7 +42,7 @@ const TOOL_TIPS = {
   arrow: 'Arrow: drag from tail to point (hold Shift to snap to 45°)',
   bubble: 'Speech bubble: drag a box (or click), then type. Drag the round handle at the tail tip to point it',
   pen: 'Pen: draw freehand with the mouse',
-  hlpen: 'Highlighter pen: draw a wide see-through stroke, to mark or circle anything',
+  hlpen: 'Highlight – Draw: draw a wide see-through stroke freehand, to mark or circle anything',
   cloud: 'Revision cloud: drag a cloud outline around a change (hold Shift for a square)',
   check: 'Check mark: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
   marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
@@ -4605,8 +4604,8 @@ function toggleShapesMenu() {
   m.classList.add('open');
   $('#b-shapes').classList.add('menu-open');
 }
-// Highlight ▾ and Pen ▾: clicking the button starts the last-used kind and opens a small menu of the kinds
-const DROPS = { hl: { list: HLS, last: 'highlight' }, pen: { list: PENS, last: 'pen' } };
+// Highlight ▾: clicking the button starts the last-used kind and opens a small menu of the kinds
+const DROPS = { hl: { list: HLS, last: 'highlight' } };
 function updateDropButton(k) {
   const D = DROPS[k], b = $('#b-' + k);
   if (!b) return;
@@ -4616,9 +4615,9 @@ function updateDropButton(k) {
   b.querySelector('.ico').innerHTML = TOOL_ICONS[D.last] || SHAPE_ICONS[D.last].replace('width="20" height="20"', 'width="16" height="16"');
   document.querySelectorAll(`#${k}-menu [data-t]`).forEach((m) => m.classList.toggle('on', m.dataset.t === S.tool));
 }
-const updateHlButton = () => { updateDropButton('hl'); updateDropButton('pen'); };
+const updateHlButton = () => updateDropButton('hl');
 function closeDropMenu(k) { $(`#${k}-menu`).classList.remove('open'); $('#b-' + k)?.classList.remove('menu-open'); }
-const closeHlMenu = () => { closeDropMenu('hl'); closeDropMenu('pen'); };
+const closeHlMenu = () => closeDropMenu('hl');
 function toggleDropMenu(k) {
   const m = $(`#${k}-menu`), D = DROPS[k];
   if (m.classList.contains('open')) { closeDropMenu(k); return; }
@@ -8685,15 +8684,12 @@ function buildToolbar() {
     ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign" title="Signatures: pick one to place, or add a new one (Space = your ★ favourite, S = last used)">` +
       `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
     : id === 'highlight'
-    ? `<button class="btn shapes-btn" id="b-hl" title="Highlight: draw a see-through box (G), or select the words to highlight (F)">` +
+    ? `<button class="btn shapes-btn" id="b-hl" title="Highlight: a see-through box (G), select the words (F), or draw freehand (I)">` +
       `<span class="ico"></span><span class="lbl">Highlight</span><span class="caret">▾</span></button>`
-    : id === 'pen'
-    ? `<button class="btn shapes-btn" id="b-pen" title="Pen: draw freehand (P), or with a see-through highlighter pen (I)">` +
-      `<span class="ico"></span><span class="lbl">Pen</span><span class="caret">▾</span></button>`
     : id === 'hide'
     ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
       `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
-    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id]}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
+    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
     for (const k in DROPS) if (e.target.closest('#b-' + k)) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleDropMenu(k); return; }

@@ -25,7 +25,7 @@ button, select, input { font: inherit; }
        flex-wrap: wrap; user-select: none; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
-.bar1 { gap: 13px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
+.bar1 { min-height: 57px; box-sizing: border-box; gap: 13px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
 .bar1 > .btn { align-self: center; }
 #corner { margin-left: auto; display: flex; align-items: center; gap: 2px; }   /* settings and help, far right */
 .grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 3px 6px; }
@@ -468,15 +468,15 @@ body.tool-draw .page { cursor: crosshair; }
 #shapes-menu { position: fixed; z-index: 70; display: none; grid-template-columns: 1fr 1fr; gap: 2px; width: 410px;
                background: #2d323a; border: 1px solid #4a515d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px #0008; }
 #shapes-menu.open { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, auto); }
-#hide-menu, #hl-menu, #pen-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
+#hide-menu, #hl-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
              background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
-#hide-menu.open, #hl-menu.open, #pen-menu.open { display: flex; }
-#hide-menu button, #hl-menu button, #pen-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
-#hide-menu button:hover, #hl-menu button:hover, #pen-menu button:hover { background: #3a404a; }
-#hide-menu button.on, #hl-menu button.on, #pen-menu button.on { background: var(--accent); color: #fff; }
-#hide-menu .ico, #hl-menu .ico, #pen-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
-#hide-menu .name, #hl-menu .name, #pen-menu .name { flex: 1; }
-#hide-menu .key, #hl-menu .key, #pen-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
+#hide-menu.open, #hl-menu.open.open { display: flex; }
+#hide-menu button, #hl-menu button button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
+#hide-menu button:hover, #hl-menu button:hover button:hover { background: #3a404a; }
+#hide-menu button.on, #hl-menu button.on button.on { background: var(--accent); color: #fff; }
+#hide-menu .ico, #hl-menu .ico .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
+#hide-menu .name, #hl-menu .name .name { flex: 1; }
+#hide-menu .key, #hl-menu .key .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
 #hide-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #shapes-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0;
                       border-radius: 7px; padding: 7px 9px; cursor: pointer; text-align: left; font: inherit; }
@@ -1061,12 +1061,12 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
     <tr><td>T</td><td>Text: click and type. Esc or click elsewhere to finish</td></tr>
     <tr><td>D</td><td>Edit text: click a line of the PDF's own text to change it. It keeps the same size and colour, and the same font when possible. Drag an edited line to move it (the old words stay covered). Delete the edit to bring the original back</td></tr>
-    <tr><td>G / F</td><td>Highlight ▾: G draws a see-through box, F highlights the words you select (drag across them, double-click a word, triple-click a line)</td></tr>
+    <tr><td>G / F / I</td><td>Highlight ▾: G draws a see-through box, F highlights the words you select (drag across them, double-click a word, triple-click a line), I draws a see-through stroke freehand (Thickness in Style sets how wide)</td></tr>
     <tr><td>Shapes ▾</td><td>All shapes are in the Shapes menu, or use these keys:</td></tr>
     <tr><td>R / E</td><td>Box / circle outline (Shift = square / circle). Corners in Style rounds a box's corners</td></tr>
     <tr><td>L / A</td><td>Line / arrow (Shift = snap to 45°)</td></tr>
     <tr><td>B</td><td>Speech bubble: drag (or click) and type. Drag the round handle to point the tail</td></tr>
-    <tr><td>P / I</td><td>Pen ▾: freehand pen / see-through highlighter pen (Thickness in Style sets how wide)</td></tr>
+    <tr><td>P</td><td>Pen: draw freehand</td></tr>
     <tr><td>Y / N</td><td>Check mark / cross: click to place, drag to size. Size − / + in Style sets the size of new ones (and the selected ones)</td></tr>
     <tr><td>K</td><td>Revision cloud: drag a cloud outline around a change</td></tr>
     <tr><td>M</td><td>Numbered marker: 1, 2, 3… (double-click one to change its number)</td></tr>
@@ -1230,7 +1230,6 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <div id="cmp-body"><div class="cmp-col" id="cmp-a"></div><div class="cmp-col" id="cmp-b"></div><div id="cmp-list"></div></div>
 </div>
 <div id="hl-menu" role="menu"></div>
-<div id="pen-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of pdFU is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
