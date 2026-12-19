@@ -1045,7 +1045,7 @@ function setLoupe(on) {
   document.body.classList.toggle('loupe-on', LOUPE.on);
   $('#b-loupe')?.classList.toggle('on', LOUPE.on);
   if (!LOUPE.on) { loupeEl.style.display = 'none'; LOUPE.pg = null; LOUPE.tile = null; }
-  else { status('Magnifier: move over the page. Scroll = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
+  else { loupeEl.classList.remove('used'); status('Magnifier: move over the page. Scroll = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
 }
 function loupeAt(e) {
   LOUPE.x = e.clientX; LOUPE.y = e.clientY;
@@ -1108,6 +1108,7 @@ viewer.addEventListener('wheel', (e) => {                      // the wheel sets
   if (!LOUPE.on || e.ctrlKey || loupeEl.style.display === 'none') return;
   e.preventDefault();
   LOUPE.power = clamp(LOUPE.power + (e.deltaY < 0 ? 0.5 : -0.5), 2, 6);
+  loupeEl.classList.add('used');                            // the hint fades once scrolled; it shows again next time the lens is turned on
   drawLoupe();
 }, { passive: false });
 function evictFarPages() {
