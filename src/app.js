@@ -4148,6 +4148,50 @@ async function picturesToPdfs(entries) {
   } finally { busy(false); }
 }
 
+// Ctrl+V with a picture copied (a screenshot, a picture from a web page or a document, a file copied in
+// Explorer): onto the page as a picture you can move and resize; with no PDF open, as a new PDF;
+// in Pages, as a new page. Copied PDF files open next to the others.
+document.addEventListener('paste', (e) => {
+  if (document.querySelector('dialog[open]') || S.editor) return;      // the signature and header dialogs take their own
+  if (e.target.closest?.('input, textarea, select, [contenteditable="true"], .qp-field')) return;
+  const files = [...(e.clipboardData?.files || [])];
+  const pics = files.filter((f) => isImageName(f.name, f.type)), pdfs = files.filter((f) => isPdfName(f.name, f.type));
+  if (!pics.length && !pdfs.length) return;
+  e.preventDefault();
+  const named = (f) => (/^image\.\w+$/i.test(f.name) ? new File([f], 'Pasted picture.' + (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg'), { type: f.type }) : f);
+  if (FORM.on) { status('Finish preparing the form first (Done or Cancel at the top right), then paste.', 5000); return; }
+  if (ORG.on) { orgInsertFiles([...pdfs, ...pics.map(named)]); return; }
+  if (!S.pdf || !pics.length) { addEntries([...pdfs, ...pics.map(named)].map((f) => ({ file: f, name: f.name }))); return; }
+  if (pdfs.length) addEntries(pdfs.map((f) => ({ file: f, name: f.name })));
+  pastePicture(pics[0]);
+});
+async function pastePicture(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch (e) { alert('That picture could not be read.'); return; }
+  const { width: w, height: h } = bmp, s0 = Math.min(1, 3000 / Math.max(w, h));     // very big pictures are scaled down a little
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * s0); c.height = Math.round(h * s0);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  const key = 'pic' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  S.images[key] = c.toDataURL('image/png');
+  c.width = c.height = 0;
+  const pi = currentPage(), pg = S.pages[pi];
+  let pw = w * 0.75, ph = h * 0.75;                     // the size it has on screen, but at most 60% of the page
+  const fit = Math.min(1, pg.w * 0.6 / pw, pg.h * 0.6 / ph); pw *= fit; ph *= fit;
+  const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
+  const cx = ((Math.max(r.left, v.left) + Math.min(r.right, v.right)) / 2 - r.left) / sc;     // the middle of what you can see of the page
+  const cy = ((Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2 - r.top) / sc;
+  snapshot();
+  const it = { id: S.nextId++, page: pi, kind: 'signature', pic: true, img: key, x: clamp(cx - pw / 2, 0, Math.max(0, pg.w - pw)), y: clamp(cy - ph / 2, 0, Math.max(0, pg.h - ph)),
+               w: pw, h: ph, color: S.colors.signature, width: Math.max(1, pw / 110) };
+  S.items.push(it);
+  setTool('select');
+  S.selected = new Set([it.id]);
+  changed();
+  status('Picture pasted. Drag it to move it, drag a corner to resize it, Delete removes it.', 6000);
+}
+
 /* ============================== opening UI ============================== */
 async function addDialog() {                  // the + after the tabs: open more files, keep these
   if (!window.showOpenFilePicker) { addingFiles = true; $('#file-input').click(); return; }
@@ -4877,10 +4921,10 @@ function ocrStop(err = new Error('cancelled')) {    // a page can't be interrupt
 }
 async function pageLetters(pi) { return (await pageFindText(pi)).s.replace(/\s/g, '').length; }
 // a picture of page pi for the reader: 300 dpi, page furniture (fields, comments) left out, turned by rot
-async function ocrPicture(pi, rot) {
+async function ocrPicture(pi, rot, dpi = 300) {
   const page = S.pages[pi].proxy;
   const one = page.getViewport({ scale: 1 });
-  const scale = (300 / 72) * Math.min(1, 6000 / (Math.max(one.width, one.height) * 300 / 72), Math.sqrt(36e6 / (one.width * one.height * (300 / 72) ** 2)));
+  const scale = (dpi / 72) * Math.min(1, 6000 / (Math.max(one.width, one.height) * dpi / 72), Math.sqrt(36e6 / (one.width * one.height * (dpi / 72) ** 2)));
   const vp = page.getViewport({ scale, rotation: (page.rotate + rot) % 360 });
   const c = document.createElement('canvas');
   c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
@@ -4892,37 +4936,64 @@ async function ocrPicture(pi, rot) {
     return { png: new Uint8Array(await blob.arrayBuffer()), vp, dpi: Math.round(72 * scale) };
   } finally { c.width = c.height = 0; }
 }
-// Tesseract's table: lines (level 4) holding words (level 5), in picture pixels
-function ocrLines(tsv) {
+// Tesseract's table: lines (level 4) holding words (level 5), in picture pixels (times k)
+function ocrLines(tsv, k = 1) {
   const lines = new Map();
   for (const row of tsv.split('\n')) {
     const c = row.split('\t');
     if (c.length < 12) continue;
-    const key = c.slice(1, 5).join('.'), box = { x: +c[6], y: +c[7], w: +c[8], h: +c[9] };
+    const key = c.slice(1, 5).join('.'), box = { x: c[6] * k, y: c[7] * k, w: c[8] * k, h: c[9] * k };
     if (c[0] === '4') lines.set(key, { ...box, words: [] });
     else if (c[0] === '5') {
-      const t = c.slice(11).join(' ').trim(), conf = +c[10];
-      const specks = (!/[\p{L}\p{N}&]/u.test(t)) || (t.length === 1 && /\p{L}/u.test(t) && !/[aAI]/.test(t) && conf < 50);   // dust and lines read as | : i
-      const unsure = conf < 20 && [...t.matchAll(/[\p{L}\p{N}]/gu)].length < 3;     // a doubtful real word still helps Find: keep it
-      if (t && !unsure && !specks && box.w > 0 && box.h > 0) lines.get(key)?.words.push({ ...box, t, conf });
+      const t = c.slice(11).join(' ').trim();
+      if (t && box.w > 0 && box.h > 0) lines.get(key)?.words.push({ ...box, t, conf: +c[10] });
     }
   }
   return [...lines.values()].filter((l) => l.words.length);
 }
+function ocrKeep(lines) {                   // without dust, and without short bits the reader doubts
+  return lines.map((l) => ({ ...l, words: l.words.filter(({ t, conf }) => {
+    const specks = (!/[\p{L}\p{N}&]/u.test(t)) || (t.length === 1 && /\p{L}/u.test(t) && !/[aAI]/.test(t) && conf < 50);   // dust and lines read as | : i
+    const unsure = conf < 20 && [...t.matchAll(/[\p{L}\p{N}]/gu)].length < 3;     // a doubtful real word still helps Find: keep it
+    return !specks && !unsure;
+  }) })).filter((l) => l.words.length);
+}
 function ocrScore(lines) {                  // letters read with confidence: how well a way up worked
-  let good = 0, all = 0;
-  for (const l of lines) for (const w of l.words) { all += w.t.length; if (w.conf >= 70) good += w.t.length; }
-  return { good, all, ok: good >= 40 && good >= all * 0.6 };
+  let good = 0, all = 0, sum = 0;
+  for (const l of lines) for (const w of l.words) { all += w.t.length; sum += w.conf * w.t.length; if (w.conf >= 70) good += w.t.length; }
+  return { good, all, mean: all ? sum / all : 0, ok: good >= 40 && good >= all * 0.6 };
+}
+// A poor scan reads differently at different sizes (a faint t can come out as l, or vanish). A second
+// reading at another size, word by word, keeps whichever the reader is surer of.
+function ocrMerge(a, b) {
+  const bw = b.flatMap((l) => l.words);
+  for (const l of a) for (const w of l.words) {
+    let best = null, bo = 0;
+    for (const v of bw) {
+      const ix = Math.max(0, Math.min(w.x + w.w, v.x + v.w) - Math.max(w.x, v.x)), iy = Math.max(0, Math.min(w.y + w.h, v.y + v.h) - Math.max(w.y, v.y));
+      const i = ix * iy, o = i / (w.w * w.h + v.w * v.h - i);
+      if (o > bo) { bo = o; best = v; }
+    }
+    if (best && bo > 0.5 && best.conf > w.conf + 5) { w.t = best.t; w.conf = best.conf; }
+  }
+}
+async function ocrRead(pi, rot, dpi, k) {
+  const pic = await ocrPicture(pi, rot, dpi);
+  const { tsv } = await ocrCall({ png: pic.png, dpi: pic.dpi }, [pic.png.buffer]);
+  return { raw: ocrLines(tsv, k ? k(pic.vp) : 1), vp: pic.vp };
 }
 async function ocrPage(pi) {
   let best = null;
   for (const rot of [0, 90, 270, 180]) {     // sideways or upside-down scans: try the other ways up when the first reads badly
     if (OCR.cancel) return best;
-    const pic = await ocrPicture(pi, rot);
-    const { tsv } = await ocrCall({ png: pic.png, dpi: pic.dpi }, [pic.png.buffer]);
-    const lines = ocrLines(tsv), score = ocrScore(lines);
-    if (!best || score.good > best.score.good) best = { lines, vp: pic.vp, score };
+    const r = await ocrRead(pi, rot, 300), lines = ocrKeep(r.raw), score = ocrScore(lines);
+    if (!best || score.good > best.score.good) best = { ...r, lines, score, rot };
     if (score.ok || (rot === 0 && score.all < 15)) break;      // fine, or next to nothing to read on this page
+  }
+  if (best && !OCR.cancel && best.score.all >= 15 && best.score.mean < 90) {
+    const again = await ocrRead(pi, best.rot, 400, (vp) => best.vp.scale / vp.scale);
+    ocrMerge(best.raw, again.raw);
+    best.lines = ocrKeep(best.raw);
   }
   return best;
 }

@@ -457,7 +457,7 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
        background: #2a2f37; color: #b9c0cb; border: 1px solid #3a404a; border-bottom: 0; border-radius: 8px 8px 0 0; cursor: pointer; font-size: 12.5px; }
 .tab:hover { background: #333944; color: var(--bar-fg); }
 .tab.cur { background: var(--bg); color: #fff; border-color: #5a616c; font-weight: 600; box-shadow: inset 0 2px 0 var(--accent); }
-.tab .nm { flex: 1; min-width: 0; display: flex; white-space: nowrap; }
+.tab .nm { flex: 1; min-width: 0; display: flex; white-space: pre; }
 .tab .nm .h { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab .nm .t { flex: none; }
 .tab .tk { color: #66bb6a; font-weight: 700; }
@@ -1005,6 +1005,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Pages</td><td>Pages (top left) shows every page: drag to put them in order (Ctrl/Shift-click to move several), + Blank page, + Pages from PDF (or drag PDFs in from Explorer), Turn left / right ([ ]), Duplicate, Remove (Del). Annotations turn with their page. Done applies it, Ctrl+Z undoes it</td></tr>
     <tr><td>Pictures</td><td>Open or drop PNG and JPG pictures (also GIF, WebP, BMP) and they become a PDF: one page each, at their real size when the picture records it (scans), else on a sheet of paper. Several at once: one PDF in name order, or one each. In Pages you can add pictures as pages. Then OCR reads their words</td></tr>
+    <tr><td>Paste a picture</td><td>Ctrl+V with a picture copied (a screenshot from Win+Shift+S, a picture copied from a web page, email or document, or a picture file copied in Explorer) puts it on the page you're looking at: drag to move it, drag a corner to resize it. With no PDF open it becomes a new PDF; in Pages it becomes a new page</td></tr>
     <tr><td>OCR</td><td>OCR (top left) reads the words on scanned pages and adds them as hidden text under the picture, so Find, selecting, copying and Edit text work on scans. The pages look the same. English; runs on this computer, nothing is sent anywhere. Ctrl+Z takes it out</td></tr>
     <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
