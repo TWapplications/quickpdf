@@ -1988,7 +1988,9 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
     e.stopPropagation();
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); commitEditor(); viewer.focus(); }
   });
-  ta.addEventListener('blur', () => setTimeout(() => { if (S.editor && S.editor.ta === ta && document.activeElement !== ta) commitEditor(); }, 0));
+  // picking a colour from the colour box keeps the text box open, so the colour goes on these words
+  ta.addEventListener('blur', () => setTimeout(() => { if (S.editor && S.editor.ta === ta && document.activeElement !== ta && document.activeElement !== $('#cur-color')) commitEditor(); }, 0));
+  if (it.kind === 'text') { $('#cur-color').value = it.color; markSwatch(it.color); }
   setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
   updateStyleBar();
 }
@@ -2417,7 +2419,7 @@ function setTool(t) {
   clearGhost();
   if ((STAMP_KINDS.has(t) || t === 'signature') && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
   const c = S.colors[HIDE_SEL[t] || t];
-  $('#cur-color').style.visibility = c ? 'visible' : 'hidden';
+  $('#cur-color').style.visibility = c || t === 'edittext' ? 'visible' : 'hidden';
   if (c) $('#cur-color').value = c;
   markSwatch(c);
   S.styleTarget = null;
@@ -2425,9 +2427,17 @@ function setTool(t) {
   status(TOOL_TIPS[t]);
   if (FORM.on) setFieldType(FORM.type);
 }
-function setColor(c) {
-  const sel = S.items.filter((i) => S.selected.has(i.id));
-  if (sel.length) { snapshot(); sel.forEach((i) => (i.color = c)); changed(); }
+function setColor(c, live = false) {
+  const ed = S.editor;
+  if (ed && ed.item.kind === 'text') {             // the words being typed or edited take the colour at once
+    if (S.items.includes(ed.item) && !ed.colorSnap) { snapshot(); ed.colorSnap = true; }
+    ed.item.color = c; ed.styled = true; styleEditor(); renderAnnots(ed.pg.index);
+    if (!live) ed.ta.focus({ preventScroll: true });
+    $('#cur-color').value = c; markSwatch(c);
+  } else if (!live) {
+    const sel = styleTargets().filter((i) => S.items.includes(i));
+    if (sel.length) { snapshot(); sel.forEach((i) => (i.color = c)); changed(); }
+  }
   const ck = HIDE_SEL[S.tool] || S.tool;
   if (S.colors[ck]) { S.colors[ck] = c; $('#cur-color').value = c; markSwatch(c); }
 }
@@ -8369,8 +8379,10 @@ function buildToolbar() {
   updateHlButton();
   $('#swatches').innerHTML = SWATCHES.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join(' ');
   $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
-  $('#cur-color').oninput = (e) => { const ck = HIDE_SEL[S.tool] || S.tool; if (S.colors[ck]) { S.colors[ck] = e.target.value; markSwatch(e.target.value); } };
+  $('#swatches').addEventListener('pointerdown', (e) => e.preventDefault());     // keep typing in the text box
+  $('#cur-color').oninput = (e) => { const ck = HIDE_SEL[S.tool] || S.tool; if (S.colors[ck]) { S.colors[ck] = e.target.value; markSwatch(e.target.value); } if (S.editor) setColor(e.target.value, true); };
   $('#cur-color').onchange = (e) => setColor(e.target.value);
+  $('#cur-color').addEventListener('blur', () => setTimeout(() => { const ed = S.editor; if (ed && document.activeElement !== ed.ta) ed.ta.focus({ preventScroll: true }); }, 0));
   $('#i-width').onchange = (e) => {
     const v = clamp(+e.target.value || 2, 1, 40), sel = styleTargets();
     if (S.tool === 'hlpen' || (sel.length && sel.every((i) => i.hl))) { S.hlWidth = v; saveJson(HLW_KEY, v); } else S.width = v;
