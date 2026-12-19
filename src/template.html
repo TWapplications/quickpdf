@@ -74,6 +74,14 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #dlg-pass .pass-show { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 13px; color: #555; }
 #dlg-pass .err, #dlg-protect .err { color: #c62828; font-size: 13px; min-height: 1.2em; margin: 4px 0 8px; }
 #dlg-protect { width: min(500px, 94vw); }
+#dlg-ocr { width: min(480px, 94vw); }
+#dlg-ocr .ocr-intro { margin: 0 0 12px; color: #444; font-size: 13.5px; line-height: 1.45; }
+#dlg-ocr .ocr-opt { display: flex; gap: 8px; align-items: baseline; margin: 7px 0; cursor: pointer; }
+#dlg-ocr .ocr-hint { color: #777; font-size: 12.5px; }
+#dlg-ocr p.ocr-hint { margin: 10px 0 0; }
+#ocr-bar { height: 8px; background: #e6eaf0; border-radius: 4px; overflow: hidden; margin: 14px 0 8px; }
+#ocr-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+#ocr-msg { margin: 0; min-height: 1.3em; font-size: 13.5px; color: #333; }
 #dlg-protect .pr-chk { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 4px 0 10px; }
 #dlg-protect #pr-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 4px 26px; }
 #dlg-protect #pr-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #444; font-weight: 600; }
@@ -261,7 +269,7 @@ body.form-tabs .page, body.form-tabs .page .textLayer span, body.form-pick .page
 #form-panel .fp-calcmsg { margin-top: 4px; }
 #form-panel > textarea { display: block; width: 100%; box-sizing: border-box; }
 body.form-mode .forms { display: none; }
-body.form-mode :is(#tools, #b-open, #b-pages, #b-hf, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
+body.form-mode :is(#tools, #b-open, #b-pages, #b-hf, #b-ocr, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
 body.form-mode #b-form { background: var(--accent); color: #fff; }
 #dlg-recover { width: min(560px, 94vw); }
 #dlg-recover h2 { margin: 0 0 6px; font-size: 18px; }
@@ -679,6 +687,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, turn or remove pages">Pages</button>
     <button class="btn" id="b-form" title="Prepare form: add fill-in fields (text boxes, tick boxes, lists, dates, signature boxes) or change the ones there">Form</button>
     <button class="btn" id="b-hf" title="Header &amp; footer: page numbers, document number, revision, date… on every page">Header &amp; footer</button>
+    <button class="btn" id="b-ocr" title="OCR, recognise text: read the words on scanned pages so you can find, select and copy them (the pages look the same)">OCR</button>
   </div>
   <div class="grp tools">
     <span class="cap">Tools</span>
@@ -994,6 +1003,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Pages</td><td>Pages (top left) shows every page: drag to put them in order (Ctrl/Shift-click to move several), + Blank page, + Pages from PDF (or drag PDFs in from Explorer), Turn left / right ([ ]), Duplicate, Remove (Del). Annotations turn with their page. Done applies it, Ctrl+Z undoes it</td></tr>
+    <tr><td>OCR</td><td>OCR (top left) reads the words on scanned pages and adds them as hidden text under the picture, so Find, selecting, copying and Edit text work on scans. The pages look the same. English; runs on this computer, nothing is sent anywhere. Ctrl+Z takes it out</td></tr>
     <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
     <tr><td>Forms</td><td>PDFs with fill-in fields (shown with a light blue tint): click a field and type, tick boxes with a click, Tab goes to the next field. Saving fills in the real form, so Adobe and others see your answers</td></tr>
@@ -1054,6 +1064,18 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <p class="pr-note">Saved with AES-256 encryption, which Adobe, Edge, Chrome, Mac Preview and phones all open. Keep the password somewhere safe: if it is forgotten, nobody can open the file, QuickPDF included. Changes here take effect when you save.</p>
   <p class="err" id="pr-err"></p>
   <div class="row"><span class="grow"></span><button id="pr-cancel">Cancel</button><button class="primary" id="pr-ok">OK</button></div>
+</dialog>
+<dialog id="dlg-ocr">
+  <h2>🔎 Recognise text (OCR)</h2>
+  <p class="ocr-intro">Reads the words on scanned pages and puts them in the PDF as hidden text under the picture, so Find, selecting and copying work. The pages look exactly the same. It all happens on this computer: nothing is sent anywhere.</p>
+  <div id="ocr-choose">
+    <label class="ocr-opt"><input type="radio" name="ocr-which" value="scan"> <span id="ocr-scan-lbl">Scanned pages with no text yet</span></label>
+    <label class="ocr-opt"><input type="radio" name="ocr-which" value="this"> <span id="ocr-this-lbl">This page only</span></label>
+    <label class="ocr-opt"><input type="radio" name="ocr-which" value="all"> <span>Every page <span class="ocr-hint">(words on pages that already have text may then be found twice)</span></span></label>
+    <p class="ocr-hint">Reads English. Takes a second or two a page. Sideways and upside-down pages are turned for reading.</p>
+  </div>
+  <div id="ocr-prog"><div id="ocr-bar"><i></i></div><p id="ocr-msg"></p></div>
+  <div class="row"><span class="grow"></span><button id="ocr-cancel">Cancel</button><button class="primary" id="ocr-ok">Start</button></div>
 </dialog>
 <dialog id="dlg-recover">
   <h2>Recover unsaved work?</h2>

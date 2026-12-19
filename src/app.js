@@ -666,7 +666,8 @@ async function openFile(file, handle = null) {
       if (n && token === S.docToken) toast('This PDF is a form you can fill in', 'Click a field and type · Tab goes to the next field', 5000);
     }).then(() => { if (token === S.docToken) checkSigned(); })
       .then(() => {
-        if (token !== S.docToken || !S.lock || S.signed) return;
+        if (token !== S.docToken || S.signed) return;
+        if (!S.lock) { if (!S.fieldById.size) ocrHint(token); return; }
         if (S.lock.user) toast('🔒 Password-protected PDF', 'it stays protected with the same password when you save', 5000);
         else toast('🔒 The author has limited this PDF', permsText(S.lock.perms).filter(([, v]) => v !== 'allowed').map(([k, v]) => `${k}: ${v}`).join(' · '), 7000, true);
       });
@@ -1368,7 +1369,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf', '#b-ocr'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
@@ -4708,6 +4709,214 @@ async function restoreDocState(entry, pushTo) {
   goToPage(Math.min(cur, S.pages.length - 1));
 }
 
+/* ============================== OCR: the words on scanned pages ============================== */
+// Tesseract reads a picture of each page (in a worker, on this computer) and the words go into the PDF as
+// invisible text lying exactly over the printed ones, as Adobe's "Recognize text" does: the page looks the
+// same, but Find, selecting, copying and Edit text work. It becomes part of the file (Ctrl+Z takes it out).
+const OCR = { worker: null, ready: null, jobs: new Map(), next: 1, running: false, cancel: false };
+const OCR_MIN_CHARS = 10;                  // fewer letters than this on a page: it counts as a scan with no text yet
+function ocrWorker() {
+  if (OCR.ready) return OCR.ready;
+  OCR.ready = (async () => {
+    const [url, wasm, lang] = await Promise.all([blobUrl('ocr-worker.js', 'text/javascript'), resource('ocr.wasm'), resource('eng.traineddata')]);
+    resCache.delete('ocr.wasm'); resCache.delete('eng.traineddata');     // the worker keeps its own copy
+    const w = new Worker(url);
+    w.onmessage = ({ data }) => {
+      const j = OCR.jobs.get(data.id);
+      if (!j) return;
+      OCR.jobs.delete(data.id);
+      if (data.error) j.fail(new Error(data.error)); else j.ok(data);
+    };
+    w.onerror = (e) => { e.preventDefault?.(); ocrStop(new Error(e.message || 'The text reader stopped')); };
+    OCR.worker = w;
+    await ocrCall({ init: true, wasm, lang }, [wasm.buffer, lang.buffer]);
+    return w;
+  })();
+  OCR.ready.catch(() => ocrStop());
+  return OCR.ready;
+}
+function ocrCall(msg, transfer = []) {
+  const id = OCR.next++;
+  return new Promise((ok, fail) => { OCR.jobs.set(id, { ok, fail }); OCR.worker.postMessage({ ...msg, id }, transfer); });
+}
+function ocrStop(err = new Error('cancelled')) {    // a page can't be interrupted half-way: the worker goes, and starts again next time
+  OCR.worker?.terminate();
+  OCR.worker = null; OCR.ready = null;
+  for (const j of OCR.jobs.values()) j.fail(err);
+  OCR.jobs.clear();
+}
+async function pageLetters(pi) { return (await pageFindText(pi)).s.replace(/\s/g, '').length; }
+// a picture of page pi for the reader: 300 dpi, page furniture (fields, comments) left out, turned by rot
+async function ocrPicture(pi, rot) {
+  const page = S.pages[pi].proxy;
+  const one = page.getViewport({ scale: 1 });
+  const scale = (300 / 72) * Math.min(1, 6000 / (Math.max(one.width, one.height) * 300 / 72), Math.sqrt(36e6 / (one.width * one.height * (300 / 72) ** 2)));
+  const vp = page.getViewport({ scale, rotation: (page.rotate + rot) % 360 });
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+  const g = c.getContext('2d', { alpha: false });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  try {
+    await page.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.DISABLE }).promise;
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+    return { png: new Uint8Array(await blob.arrayBuffer()), vp, dpi: Math.round(72 * scale) };
+  } finally { c.width = c.height = 0; }
+}
+// Tesseract's table: lines (level 4) holding words (level 5), in picture pixels
+function ocrLines(tsv) {
+  const lines = new Map();
+  for (const row of tsv.split('\n')) {
+    const c = row.split('\t');
+    if (c.length < 12) continue;
+    const key = c.slice(1, 5).join('.'), box = { x: +c[6], y: +c[7], w: +c[8], h: +c[9] };
+    if (c[0] === '4') lines.set(key, { ...box, words: [] });
+    else if (c[0] === '5') {
+      const t = c.slice(11).join(' ').trim(), conf = +c[10];
+      const specks = (!/[\p{L}\p{N}&]/u.test(t)) || (t.length === 1 && /\p{L}/u.test(t) && !/[aAI]/.test(t) && conf < 50);   // dust and lines read as | : i
+      if (t && conf >= 20 && !specks && box.w > 0 && box.h > 0) lines.get(key)?.words.push({ ...box, t, conf });
+    }
+  }
+  return [...lines.values()].filter((l) => l.words.length);
+}
+function ocrScore(lines) {                  // letters read with confidence: how well a way up worked
+  let good = 0, all = 0;
+  for (const l of lines) for (const w of l.words) { all += w.t.length; if (w.conf >= 70) good += w.t.length; }
+  return { good, all, ok: good >= 40 && good >= all * 0.6 };
+}
+async function ocrPage(pi) {
+  let best = null;
+  for (const rot of [0, 90, 270, 180]) {     // sideways or upside-down scans: try the other ways up when the first reads badly
+    if (OCR.cancel) return best;
+    const pic = await ocrPicture(pi, rot);
+    const { tsv } = await ocrCall({ png: pic.png, dpi: pic.dpi }, [pic.png.buffer]);
+    const lines = ocrLines(tsv), score = ocrScore(lines);
+    if (!best || score.good > best.score.good) best = { lines, vp: pic.vp, score };
+    if (score.ok || (rot === 0 && score.all < 15)) break;      // fine, or next to nothing to read on this page
+  }
+  return best;
+}
+// the words as invisible text: each one placed over its picture and stretched to the same width
+async function ocrWrite(bytes, results) {
+  const P = PDFLib, N = P.PDFName.of;
+  const doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
+  const font = await doc.embedFont(P.StandardFonts.Helvetica), chars = new Set(font.getCharacterSet());
+  const SUBS = { 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬀ': 'ff', 'ﬃ': 'ffi', 'ﬄ': 'ffl', '\u2212': '-', '\u2010': '-', '\u2011': '-' };
+  const clean = (t) => [...t].map((ch) => SUBS[ch] ?? (chars.has(ch.codePointAt(0)) ? ch : '?')).join('');
+  const pages = doc.getPages(), r2 = (v) => Math.round(v * 100) / 100;
+  let words = 0;
+  for (const [pi, { lines, vp }] of results) {
+    const page = pages[pi];
+    if (!page || !lines.length) continue;
+    page.node.normalize();
+    const fname = page.node.newFontDictionary('QPOCR', font.ref);
+    const ops = [P.pushGraphicsState(), P.beginText(), P.setTextRenderingMode(P.TextRenderingMode.Invisible)];
+    for (const L of lines) {
+      const fsPx = L.h / 1.12, base = L.y + L.h - 0.2 * fsPx;   // Tesseract gives boxes, not baselines: a usual descender
+      L.words.forEach((w, k) => {
+        const text = clean(w.t);
+        const p0 = vp.convertToPdfPoint(w.x, base), p1 = vp.convertToPdfPoint(w.x + w.w, base), pu = vp.convertToPdfPoint(w.x, base - fsPx);
+        const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), size = Math.hypot(pu[0] - p0[0], pu[1] - p0[1]);
+        const units = font.widthOfTextAtSize(text, 1);
+        if (!len || !size || !units) return;
+        const u = [(p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len], v = [(pu[0] - p0[0]) / size, (pu[1] - p0[1]) / size];
+        ops.push(P.setTextMatrix(r2(u[0]) || 0, r2(u[1]) || 0, r2(v[0]) || 0, r2(v[1]) || 0, r2(p0[0]), r2(p0[1])),
+                 P.setFontAndSize(fname, r2(size)), P.setCharacterSqueeze(r2(100 * len / (size * units))),
+                 P.showText(font.encodeText(k < L.words.length - 1 ? text + ' ' : text)));
+        words++;
+      });
+    }
+    ops.push(P.endText(), P.popGraphicsState());
+    page.pushOperators(...ops);
+  }
+  if (!words) return { words: 0 };
+  return { words, bytes: await doc.save({ useObjectStreams: false }) };
+}
+async function ocrPlan() {                   // how many pages have no text yet
+  const scans = [];
+  for (let pi = 0; pi < S.pages.length; pi++) if (await pageLetters(pi) < OCR_MIN_CHARS) scans.push(pi);
+  return scans;
+}
+function openOcr() {
+  if (!S.pdf) return;
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then use OCR.`, 6000); return; }
+  if (OCR.running) return;
+  const d = $('#dlg-ocr'), cur = currentPage(), pdf = S.pdf;
+  let scans = null;
+  $('#ocr-this-lbl').textContent = `This page only (page ${cur + 1})`;
+  $('#ocr-scan-lbl').textContent = 'Scanned pages with no text yet (counting…)';
+  d.querySelector('input[value="scan"]').checked = true;
+  $('#ocr-choose').style.display = ''; $('#ocr-prog').style.display = 'none';
+  $('#ocr-ok').style.display = ''; $('#ocr-ok').disabled = false; $('#ocr-cancel').textContent = 'Cancel';
+  ocrPlan().then((s) => {
+    if (S.pdf !== pdf) return;
+    scans = s;
+    const n = S.pages.length;
+    $('#ocr-scan-lbl').textContent = !s.length ? 'Scanned pages with no text yet: none, every page already has text'
+      : s.length === n ? (n === 1 ? 'The page (it has no text yet)' : `All ${n} pages (none has text yet)`) : `Scanned pages with no text yet: ${s.length} of ${n}`;
+    if (!s.length) d.querySelector('input[value="this"]').checked = true;
+  });
+  ocrWorker().catch(() => {});                 // get the reader ready while the choice is made
+  $('#ocr-ok').onclick = async () => {
+    const which = d.querySelector('input[name="ocr-which"]:checked').value;
+    if (which === 'scan' && !scans) { $('#ocr-scan-lbl').textContent = 'Scanned pages with no text yet (still counting…)'; scans = await ocrPlan(); }
+    const list = which === 'all' ? S.pages.map((p, i) => i) : which === 'this' ? [cur] : scans;
+    if (!list.length) { d.querySelector('input[value="this"]').checked = true; return; }
+    runOcr(list, d);
+  };
+  $('#ocr-cancel').onclick = () => { if (OCR.running) { OCR.cancel = true; ocrStop(); } else d.close(); };
+  d.oncancel = (e) => { if (OCR.running) { e.preventDefault(); OCR.cancel = true; ocrStop(); } };
+  d.showModal();
+}
+async function runOcr(list, d) {
+  const token = S.docToken, pdf = S.pdf, t0 = Date.now();
+  const bar = $('#ocr-bar i'), msg = $('#ocr-msg');
+  const show = (done, text) => { bar.style.width = (100 * done / list.length).toFixed(1) + '%'; msg.textContent = text; };
+  Object.assign(OCR, { running: true, cancel: false });
+  $('#ocr-choose').style.display = 'none'; $('#ocr-prog').style.display = ''; $('#ocr-ok').style.display = 'none';
+  const results = new Map();
+  let failed = null;
+  try {
+    show(0, 'Starting the text reader…');
+    await ocrWorker();
+    for (let k = 0; k < list.length; k++) {
+      if (OCR.cancel) break;
+      const left = k ? Math.round((Date.now() - t0) / k * (list.length - k) / 1000) : 0;
+      show(k, `Reading page ${list[k] + 1}` + (list.length > 1 ? ` (${k + 1} of ${list.length})` : '') + '…' + (left > 5 ? ` about ${left < 90 ? left + ' s' : Math.round(left / 60) + ' min'} left` : ''));
+      const r = await ocrPage(list[k]);
+      if (r) results.set(list[k], r);
+    }
+  } catch (e) { if (!OCR.cancel) { failed = e; console.error(e); } }
+  OCR.running = false;
+  if (S.pdf !== pdf || token !== S.docToken) { d.close(); return; }    // the file was closed or changed meanwhile
+  if (failed) { d.close(); alert('The text reader stopped:\n' + failed.message); return; }
+  if (OCR.cancel && !results.size) { d.close(); status('OCR cancelled: nothing changed.', 4000); return; }
+  show(list.length, 'Adding the text to the PDF…');
+  try {
+    const src = await currentBytes();
+    const out = await ocrWrite(src, results);
+    d.close();
+    if (!out.words) { toast('No words found', 'These pages look blank or are pictures without text', 4000, true); return; }
+    const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
+    const page = currentPage(), items = S.items;
+    await loadBaseBytes(out.bytes, items);
+    S.undo.push(undoEntry); S.redo = [];
+    goToPage(page);
+    const n = results.size;
+    toast(`🔎 Text recognised on ${n} page${n === 1 ? '' : 's'}`, `${out.words} words · Find, select and copy now work${OCR.cancel ? ' (stopped early: the pages read so far)' : ''}`, 5000);
+    status('OCR added the words as hidden text under the page pictures. Check names and numbers that matter: scans can be misread. Ctrl+Z takes it out; save to keep it.', 9000);
+    if ($('#find').classList.contains('on') && $('#find-input').value) runFind($('#find-input').value);
+  } catch (e) {
+    d.close(); console.error(e);
+    alert('Could not add the text to this PDF:\n' + e.message);
+  }
+}
+async function ocrHint(token) {              // just opened a scan: say there's OCR
+  const n = Math.min(3, S.pages.length);
+  for (let pi = 0; pi < n; pi++) if (await pageLetters(pi) >= OCR_MIN_CHARS) return;
+  if (token !== S.docToken) return;
+  toast('This PDF looks like a scan', 'OCR (top bar) reads its words so you can find and copy them', 6000);
+}
+
 /* ============================== Header & footer ============================== */
 // One set of settings for the whole document (S.hf), drawn on every page it applies to, on screen and
 // when saving. Page numbers are worked out as pages are drawn, so they stay right after pages move.
@@ -5008,6 +5217,7 @@ function hfApply(next) {
 }
 function wireHeaderFooter() {
   $('#b-hf').onclick = openHeaderFooter;
+  $('#b-ocr').onclick = openOcr;
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
   for (const k of HF_SLOTS) $('#hf-' + k).addEventListener('focus', () => (hfFocus = k));
@@ -5124,7 +5334,7 @@ function clearFindMarks() { for (const pg of S.pages) if (pg.find && pg.find.fir
 function findCount() {
   const n = FIND.hits.length;
   $('#find-count').textContent = !FIND.q ? '' : FIND.searching ? (n ? `${FIND.cur + 1 || '–'} of ${n}…` : 'Searching…')
-    : n ? `${FIND.cur + 1} of ${n}` : FIND.noText ? 'No text in this PDF (scanned?)' : 'Not found';
+    : n ? `${FIND.cur + 1} of ${n}` : FIND.noText ? 'No text: a scan? Try OCR' : 'Not found';
   $('#find').classList.toggle('none', !!FIND.q && !FIND.searching && !n);
 }
 function showHit(n, scroll = true) {

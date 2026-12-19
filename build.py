@@ -60,6 +60,10 @@ resources = {
     "fontkit.js": (LIBS / "fontkit" / "package" / "dist" / "fontkit.umd.min.js").read_bytes(),
     "qpdf.js": (LIBS / "qpdf" / "package" / "dist" / "qpdf.js").read_bytes(),
     "qpdf.wasm": (LIBS / "qpdf" / "package" / "dist" / "qpdf.wasm").read_bytes(),
+    "ocr-worker.js": ((LIBS / "tesseract" / "package" / "tesseract-core-simd-lstm.js").read_text() + "\n" +
+                      (HERE / "src" / "ocr-worker.js").read_text()).encode(),
+    "ocr.wasm": (LIBS / "tesseract" / "package" / "tesseract-core-simd-lstm.wasm").read_bytes(),
+    "eng.traineddata": gzip.decompress((LIBS / "tessdata" / "package" / "4.0.0_best_int" / "eng.traineddata.gz").read_bytes()),
 }
 for f in sorted((PDFJS / "standard_fonts").iterdir()):
     if f.suffix.lower() in (".pfb", ".ttf"):
@@ -87,6 +91,10 @@ licences.append("===== qpdf/package (@neslinesli93/qpdf-wasm 0.3.1) =====\n" + (
                 "\nIt contains qpdf 12.2.0 (https://qpdf.sourceforge.io), copyright Jay Berkenbilt and contributors, under the "
                 "Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0), built with zlib (zlib License) and "
                 "libjpeg-turbo (IJG and BSD-style licences).")
+licences.append("===== tesseract/package (tesseract.js-core 7.0.0) =====\n" + (LIBS / "tesseract" / "package" / "LICENSE").read_text() +
+                "\nIt contains Tesseract OCR (https://github.com/tesseract-ocr/tesseract) and Leptonica, under the Apache License 2.0 "
+                "and the Leptonica licence (BSD-style). The English data (eng.traineddata, tessdata_best integer version) is from the "
+                "Tesseract project, under the Apache License 2.0.")
 lic_text = "\n\n".join(licences).replace("</", "<\\/")
 res_html += f'\n<script type="text/plain" id="third-party-licences">\nQuickPDF bundles the following open-source components.\n\n{lic_text}\n</script>'
 
