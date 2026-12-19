@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Saved-output check, start to finish: makes the awkward test PDFs, runs the built QuickPDF (site/) in a
+# Saved-output check, start to finish: makes the awkward test PDFs, runs the built pdFU (site/) in a
 # browser on them, and compares the saved file with the screen. Run after build.py. Exit code 0 = all good.
 # Usage: tests/saved-output/run_all.sh [OUT_DIR]
 set -euo pipefail

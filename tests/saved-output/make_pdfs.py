@@ -75,7 +75,7 @@ def main(out):
         cx = doc.get_new_xref(); doc.update_object(cx, '<<>>'); doc.update_stream(cx, ops.encode())
         doc.xref_set_key(x, 'Contents', f'{cx} 0 R')
         info.append({'name': name, 'w': round(w, 2), 'h': round(h, 2), 'rot': rot})
-    doc.set_metadata({'title': 'Saved-output test', 'author': 'QuickPDF tests'})
+    doc.set_metadata({'title': 'Saved-output test', 'author': 'pdFU tests'})
     doc.save(out / 'awkward.pdf', garbage=3)
     (out / 'pages.json').write_text(json.dumps({'pages': info, 'edit_at': EDIT_AT, 'edit_text': EDIT_TEXT}, indent=1))
     d = pymupdf.open(out / 'awkward.pdf')

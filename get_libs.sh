@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads the open-source libraries QuickPDF bundles into ./libs (not kept in git).
+# Downloads the open-source libraries pdFU bundles into ./libs (not kept in git).
 set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf libs && mkdir -p libs/pdfjs libs/pdflib libs/fonts libs/fontkit libs/qpdf libs/tesseract libs/tessdata

@@ -1,4 +1,4 @@
-// Saved-output check, browser half. Opens the awkward test PDF in QuickPDF, puts one of every kind of markup
+// Saved-output check, browser half. Opens the awkward test PDF in pdFU, puts one of every kind of markup
 // on every page with the real tools and the mouse (plus a header & footer with a logo, and a comment), then:
 //  - screenshots each page as shown, with and without the markups (so the markups alone can be measured)
 //  - saves (gen1), reopens and saves again twice (gen2, gen3), recording the markups after each reopening

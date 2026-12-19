@@ -1,6 +1,6 @@
 # Saved-output check
 
-Checks that what QuickPDF shows is what it saves: every kind of markup lands in the saved PDF where it
+Checks that what pdFU shows is what it saves: every kind of markup lands in the saved PDF where it
 was on screen, and saving again and again changes nothing.
 
 1. `make_pdfs.py` writes awkward test PDFs: Letter, A4, 11×17, landscape, pages turned inside the file

@@ -1,7 +1,7 @@
 
-/* ---- QuickPDF: pdf.js's form-script sandbox, in a worker of its own ----
+/* ---- pdFU: pdf.js's form-script sandbox, in a worker of its own ----
    Running here instead of on the page means a form script that never finishes (or eats memory) can't freeze
-   QuickPDF: the page notices the worker has stopped answering and ends it. The sandbox sees a stand-in "window"
+   pdFU: the page notices the worker has stopped answering and ends it. The sandbox sees a stand-in "window"
    with only what it needs; what the scripts change is passed back to the page as messages. */
 const post = (m) => postMessage(m);
 const win = {

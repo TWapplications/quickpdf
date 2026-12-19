@@ -1,4 +1,4 @@
-// QuickPDF's text reader (OCR), run in a worker so the window stays smooth. Tesseract (above this) is
+// pdFU's text reader (OCR), run in a worker so the window stays smooth. Tesseract (above this) is
 // handed its .wasm and the English data by the page: nothing is fetched. One message per page picture.
 let api = null, M = null;
 self.onmessage = async ({ data: m }) => {

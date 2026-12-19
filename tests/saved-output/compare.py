@@ -1,5 +1,5 @@
 """Saved-output check, comparison half. For every page, the markups are measured twice:
-  on screen  = QuickPDF's page with its markups minus the same page without them (both drawn by pdf.js)
+  on screen  = pdFU's page with its markups minus the same page without them (both drawn by pdf.js)
   in the file = the saved PDF minus the original PDF, both drawn by MuPDF (a different PDF engine)
 and each markup's area is compared: where it is (drift in points) and how much of each shape lies on the other.
 The header & footer bands are compared the same way. Saving again must change nothing (gen1 = gen3).

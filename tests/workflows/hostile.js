@@ -1,4 +1,4 @@
-// Hostile and broken PDFs: none of them may freeze QuickPDF, harm another open document, reach the network,
+// Hostile and broken PDFs: none of them may freeze pdFU, harm another open document, reach the network,
 // open windows, or flood the person with pop-ups or print dialogs.
 const { chromium } = require('playwright');
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/', H = (process.env.QP_OUT || __dirname + '/out/') + 'hostile/';
