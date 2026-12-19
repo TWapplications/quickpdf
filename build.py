@@ -51,8 +51,14 @@ def sandbox_module():
     return (qjs + "\n" + sb).encode()
 
 
+def sandbox_worker():
+    """The same sandbox as a module worker, with QuickPDF's glue (src/sandbox-worker.js): a form script that never
+    finishes then can't freeze the page, which ends the worker."""
+    return sandbox_module() + (HERE / "src" / "sandbox-worker.js").read_bytes()
+
+
 resources = {
-    "sandbox.mjs": sandbox_module(),
+    "sandbox-worker.mjs": sandbox_worker(),
     "quickjs.wasm": (PDFJS / "wasm" / "quickjs-eval.wasm").read_bytes(),
     "pdf.mjs": (PDFJS / "build" / "pdf.min.mjs").read_bytes(),
     "pdf.worker.js": classic_worker((PDFJS / "build" / "pdf.worker.min.mjs").read_text()),

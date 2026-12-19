@@ -3178,6 +3178,156 @@ function itemOps(it, ctx) {
   return ops;
 }
 
+/* ---------- Edit text: take the original words out of the page when saving ---------- */
+// An edited line is drawn as new text over a cover. Without this, the old words would still be in the file under
+// the cover: found by search, copied by copy-paste. When saving, the page's own text-drawing commands that start
+// inside an edit's cover are removed from the page's content. Only where that is clearly safe: the whole command
+// lies inside the cover, and nothing later on the same line relies on where it ended. Anything else (text inside
+// a form XObject, a line that runs on past the cover, a content stream shared with another page) keeps the cover only.
+function pdfTokens(s) {                          // content stream → tokens with their start and end offsets
+  const out = [], n = s.length, WS = ' \t\r\n\f\0', DELIM = '()<>[]{}/%';
+  let i = 0;
+  while (i < n) {
+    const ch = s[i];
+    if (WS.includes(ch)) { i++; continue; }
+    if (ch === '%') { while (i < n && s[i] !== '\n' && s[i] !== '\r') i++; continue; }
+    const start = i;
+    if (ch === '(') {                            // literal string, nested brackets and \ escapes
+      let depth = 0, v = '';
+      for (; i < n; i++) {
+        const c = s[i];
+        if (c === '\\') { v += c + s[i + 1]; i++; continue; }
+        if (c === '(') { depth++; if (depth === 1) continue; }
+        if (c === ')') { depth--; if (depth === 0) { i++; break; } }
+        v += c;
+      }
+      out.push({ t: 'str', v, start, end: i }); continue;
+    }
+    if (ch === '<' && s[i + 1] === '<') { out.push({ t: '<<', start, end: i + 2 }); i += 2; continue; }
+    if (ch === '>' && s[i + 1] === '>') { out.push({ t: '>>', start, end: i + 2 }); i += 2; continue; }
+    if (ch === '<') { const e = s.indexOf('>', i); i = e < 0 ? n : e + 1; out.push({ t: 'hex', v: s.slice(start + 1, i - 1).replace(/\s/g, ''), start, end: i }); continue; }
+    if (ch === '[' || ch === ']' || ch === '{' || ch === '}') { out.push({ t: ch, start, end: i + 1 }); i++; continue; }
+    if (ch === '/') { i++; while (i < n && !WS.includes(s[i]) && !DELIM.includes(s[i])) i++; out.push({ t: 'name', v: s.slice(start, i), start, end: i }); continue; }
+    while (i < n && !WS.includes(s[i]) && !DELIM.includes(s[i])) i++;
+    if (i === start) { i++; continue; }          // a stray ) or >
+    const w = s.slice(start, i);
+    if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(w)) { out.push({ t: 'num', v: +w, start, end: i }); continue; }
+    out.push({ t: 'op', v: w, start, end: i });
+    if (w === 'ID') {                            // inline image data: skip to EI
+      let j = i + 1;
+      for (;;) {
+        const k = s.indexOf('EI', j);
+        if (k < 0) { j = n; break; }
+        if (WS.includes(s[k - 1]) && (k + 2 >= n || WS.includes(s[k + 2]))) { j = k; break; }
+        j = k + 2;
+      }
+      i = j;
+    }
+  }
+  return out;
+}
+const mul6 = (m, n) => [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3], m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
+                        m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]];
+// Where each text command on the page starts and ends, as pdf.js reads the page (exact letter widths). One entry per
+// text command in the page's own content, in order; commands inside form XObjects are left out (they are not in it).
+async function pageShowRuns(proxy) {
+  const O = S.pdfjs.OPS, ol = await proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE });
+  const runs = [], stack = [];
+  let g = { ctm: [1, 0, 0, 1, 0, 0], size: 0, fm: 0.001, th: 1, tc: 0, tw: 0, tl: 0, rise: 0, tr: 0, dir: 1, vert: false };
+  let tm = null, tlm = null, form = 0;
+  for (let k = 0; k < ol.fnArray.length; k++) {
+    const fn = ol.fnArray[k], a = ol.argsArray[k] || [];
+    if (fn === O.paintFormXObjectBegin) { form++; continue; }
+    if (fn === O.paintFormXObjectEnd) { form--; continue; }
+    if (form) continue;
+    const move = (x, y) => { tlm = mul6([1, 0, 0, 1, x, y], tlm || [1, 0, 0, 1, 0, 0]); tm = tlm; };
+    switch (fn) {
+      case O.save: stack.push({ ...g }); break;
+      case O.restore: g = stack.pop() || g; break;
+      case O.transform: g.ctm = mul6(a, g.ctm); break;
+      case O.beginText: tm = tlm = [1, 0, 0, 1, 0, 0]; break;
+      case O.endText: tm = tlm = null; break;
+      case O.setFont: {
+        let f = null;
+        try { f = proxy.commonObjs.get(a[0]); } catch (e) { /* not loaded */ }
+        g.fm = f?.fontMatrix?.[0] || 0.001; g.vert = !!f?.vertical || !!f?.isType3Font; g.size = Math.abs(a[1]); g.dir = a[1] < 0 ? -1 : 1;
+        break;
+      }
+      case O.setTextMatrix: { const m = a[0] && a[0].length === 6 ? [...a[0]] : [...a]; tlm = tm = m; break; }
+      case O.moveText: move(a[0], a[1]); break;
+      case O.setLeadingMoveText: g.tl = -a[1]; move(a[0], a[1]); break;
+      case O.nextLine: move(0, -g.tl); break;
+      case O.setLeading: g.tl = a[0]; break;
+      case O.setHScale: g.th = a[0] / 100; break;
+      case O.setCharSpacing: g.tc = a[0]; break;
+      case O.setWordSpacing: g.tw = a[0]; break;
+      case O.setTextRise: g.rise = a[0]; break;
+      case O.setTextRenderingMode: g.tr = a[0]; break;
+      case O.showText: {
+        if (!tm) { runs.push(null); break; }
+        let x = 0, n = 0;
+        for (const gl of a[0] || []) {
+          if (typeof gl === 'number') { x -= (gl * g.size) / 1000; continue; }
+          if (!gl) continue;
+          n++; x += gl.width * g.size * g.fm + ((gl.isSpace ? g.tw : 0) + g.tc) * g.dir;
+        }
+        const trm = mul6(tm, g.ctm), up = g.rise + g.size * 0.3;
+        runs.push({ p0: apply6(trm, 0, up), p1: apply6(trm, x * g.th, up), x, size: g.size, n, ok: !g.vert && g.tr < 4 && g.size > 0 });
+        tm = mul6([1, 0, 0, 1, x * g.th, 0], tm);
+        break;
+      }
+      default: break;
+    }
+  }
+  return runs;
+}
+// take the covered original words out of one page; rects in the page's user space; refUse: how many pages use each stream
+async function stripEditedText(doc, page, proxy, rects, refUse) {
+  const P = PDFLib, ctx = doc.context, refs = contentRefs(page.node);
+  if (!refs.length || refs.some((r) => (refUse.get(refKey(r)) || 0) > 1)) return 0;
+  const parts = [];
+  for (const r of refs) {
+    const o = ctx.lookup(r);
+    try {
+      if (o instanceof P.PDFRawStream) parts.push(P.decodePDFRawStream(o).decode());
+      else if (o && o.getUnencodedContents) parts.push(o.getUnencodedContents());
+      else return 0;
+    } catch (e) { console.warn('content stream', e); return 0; }
+  }
+  let s = '';
+  for (const b of parts) { for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); s += '\n'; }
+  // the text commands as written, each with its operands
+  const shows = [];
+  let args = [];
+  for (const tk of pdfTokens(s)) {
+    if (tk.t !== 'op') { args.push(tk); continue; }
+    if (tk.v === 'Tj' || tk.v === 'TJ' || tk.v === "'" || tk.v === '"') shows.push({ op: tk.v, start: args.length ? args[0].start : tk.start, end: tk.end, nums: args.filter((x) => x.t === 'num').map((x) => x.v) });
+    args = [];
+  }
+  const runs = await pageShowRuns(proxy);
+  if (runs.length !== shows.length) return 0;          // read differently from pdf.js: leave the page as it is
+  const inside = (q) => rects.findIndex((r) => q[0] >= r[0] - 1 && q[0] <= r[2] + 1 && q[1] >= r[1] - 1 && q[1] <= r[3] + 1);
+  const cuts = [];
+  shows.forEach((sh, k) => {
+    const r = runs[k];
+    if (!r || !r.ok || !r.n) return;
+    const i0 = inside(r.p0);
+    if (i0 < 0 || inside(r.p1) !== i0) return;          // starts or ends outside the cover: keep it (the cover still hides it)
+    // the same move, without the letters: a TJ of spacing only, so the text after it stays where it was
+    const n = (-r.x * 1000 / r.size).toFixed(3);
+    const rep = sh.op === "'" ? `T* [${n}] TJ` : sh.op === '"' ? `${sh.nums[0] ?? 0} Tw ${sh.nums[1] ?? 0} Tc T* [${n}] TJ` : `[${n}] TJ`;
+    cuts.push([sh.start, sh.end, rep]);
+  });
+  if (!cuts.length) return 0;
+  let out = '', at = 0;
+  for (const [a, b, rep] of cuts) { out += s.slice(at, a) + rep; at = b; }
+  out += s.slice(at);
+  const bytes = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+  ctx.assign(refs[0], ctx.flateStream(bytes));
+  for (const r of refs.slice(1)) ctx.assign(r, ctx.flateStream(new Uint8Array(0)));
+  return cuts.length;
+}
 async function buildPdf({ redacted = false, notes = true } = {}) {
   const P = PDFLib;
   commitNoteText();
@@ -3223,6 +3373,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   }
   const layer = {};
   const pages = doc.getPages();
+  let refUse = null;
   // header & footer: the pages it shows on, and its font
   const hf = S.hf, hfPages = new Set();
   let hfFont = null, hfSet = null;
@@ -3241,6 +3392,16 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   for (const [pi, list] of byPage) {
     if (redactPages.has(pi) || !pages[pi]) continue;
     const page = pages[pi];
+    const edits = list.filter((it) => it.kind === 'text' && it.cover);
+    if (edits.length) {                                   // the original words under edited lines leave the file
+      if (!refUse) { refUse = new Map(); for (const pg of pages) for (const r of contentRefs(pg.node)) refUse.set(refKey(r), (refUse.get(refKey(r)) || 0) + 1); }
+      const inv = invert(S.pages[pi].transform);
+      const rects = edits.map(({ cover: c }) => {
+        const pts = [[c.x, c.y], [c.x + c.w, c.y], [c.x, c.y + c.h], [c.x + c.w, c.y + c.h]].map(([x, y]) => apply6(inv, x, y));
+        return [Math.min(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[1]))];
+      });
+      try { await stripEditedText(doc, page, S.pages[pi].proxy, rects, refUse); } catch (e) { console.warn('edited text', e); }
+    }
     const before = contentRefs(page.node).map(refKey);   // taken before pdf-lib adds its q/Q wrapper streams, so those
     page.node.normalize();                                // count as ours and are taken out again on reopening
     let fontName = null, hl = null, boldName = null;
@@ -3360,8 +3521,7 @@ async function save() {
   const handle = target || S.fileHandle;
   await writeOut(async () => {
     const bytes = await protect(await buildPdf());
-    const w = await handle.createWritable();
-    await w.write(bytes); await w.close();
+    await writeFile(handle, bytes);
     return S.fileHandle.name;
   });
 }
@@ -3958,7 +4118,7 @@ async function saveAs(redacted = false) {
   }
   const ok = await writeOut(async () => {
     const bytes = await protect(await buildPdf({ redacted }));
-    if (handle) { const w = await handle.createWritable(); await w.write(bytes); await w.close(); return handle.name; }
+    if (handle) { await writeFile(handle, bytes); return handle.name; }
     download(bytes, suggested);
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
@@ -3978,9 +4138,22 @@ async function writeOut(fn, marksClean = true) {
     return true;
   } catch (e) {
     console.error(e);
-    alert('Could not save:\n' + e.message);
+    alert(saveError(e, 'Could not save'));
     return false;
   } finally { busy(false); }
+}
+// Edge writes to a temporary copy and only swaps it in at the end, so a failed save leaves the file as it was:
+// throw that copy away, so it doesn't linger or keep the file locked
+async function writeFile(handle, data) {
+  const w = await handle.createWritable();
+  try { await w.write(data); await w.close(); }
+  catch (e) { try { await w.abort(); } catch (e2) { /* already gone */ } throw e; }
+}
+function saveError(e, head) {
+  const why = e?.name === 'QuotaExceededError' ? 'There is not enough free space on the disk.'
+    : e?.name === 'NoModificationAllowedError' || e?.name === 'NotReadableError' ? 'The file is open in another program, or it is read-only.'
+      : e?.name === 'NotAllowedError' ? 'Edge was not allowed to change the file.' : e?.message || String(e);
+  return `${head}: ${why}\n\nThe file on disk was not changed, and your changes are still here. Free some space or close the file in the other program, then save again, or use Save as to save somewhere else.`;
 }
 function download(bytes, name) {
   const a = document.createElement('a');
@@ -4868,6 +5041,7 @@ function keepForm(base, out) {
     for (let i = 0; i < annots.size(); i++) {
       let r = annots.get(i), d = ctx.lookup(r);
       if (!(r instanceof P.PDFRef) || !(d instanceof P.PDFDict) || d.get(N('Subtype')) !== N('Widget')) continue;
+      d.set(N('P'), page.ref);                            // the widget's own page: the copy still names the page it came from
       for (let k = 0; k < 32; k++) {                      // up to the top field (a field can have parts on several pages)
         const par = d.get(N('Parent'));
         if (!(par instanceof P.PDFRef) || !(ctx.lookup(par) instanceof P.PDFDict)) break;
@@ -4882,6 +5056,30 @@ function keepForm(base, out) {
   if (old) {
     const copier = P.PDFObjectCopier.for(base.context, ctx);
     for (const k of ['DA', 'DR', 'Q', 'NeedAppearances']) { const v = old.get(N(k)); if (v) form.set(N(k), copier.copy(v)); }
+    // the order totals are worked out in (Acrobat and the script sandbox only recalculate fields listed here):
+    // the copies are new objects, so find each listed field again by its full name
+    const co = old.lookupMaybe(N('CO'), P.PDFArray);
+    if (co) {
+      const fullName = (c, d) => {
+        const parts = [];
+        for (let k = 0; d instanceof P.PDFDict && k < 32; k++) {
+          const t = d.lookup(N('T')); if (t) parts.unshift(t.decodeText ? t.decodeText() : String(t));
+          d = c.lookup(d.get(N('Parent')));
+        }
+        return parts.join('.');
+      };
+      const byName = new Map();
+      const walk = (r, k = 0) => {                            // every field under the copied top fields
+        const d = ctx.lookup(r); if (!(d instanceof P.PDFDict) || k > 32) return;
+        if (d.get(N('T'))) byName.set(fullName(ctx, d), r);
+        const kids = d.lookupMaybe(N('Kids'), P.PDFArray);
+        if (kids) for (let i = 0; i < kids.size(); i++) walk(kids.get(i), k + 1);
+      };
+      for (const r of roots.values()) walk(r);
+      const order = [];
+      for (let i = 0; i < co.size(); i++) { const r = byName.get(fullName(base.context, base.context.lookup(co.get(i)))); if (r) order.push(r); }
+      if (order.length) form.set(N('CO'), ctx.obj(order));
+    }
   }
   out.catalog.set(N('AcroForm'), ctx.register(form));
 }
@@ -5322,9 +5520,12 @@ async function saveBlob(blob, name, desc, mime, ext) {   // Save dialog where Ed
   if (window.showSaveFilePicker) {
     try {
       const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: desc, accept: { [mime]: [ext] } }] });
-      const w = await h.createWritable(); await w.write(blob); await w.close();
+      await writeFile(h, blob);
       return h.name;
-    } catch (e) { if (e.name === 'AbortError') return false; }
+    } catch (e) {
+      if (e.name === 'AbortError') return false;
+      if (e.name === 'QuotaExceededError' || e.name === 'NoModificationAllowedError' || e.name === 'NotReadableError') { alert(saveError(e, 'Not saved')); return false; }
+    }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
@@ -5332,10 +5533,28 @@ async function saveBlob(blob, name, desc, mime, ext) {   // Save dialog where Ed
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   return name + ' (to your Downloads folder)';
 }
-async function pageText(pdf, i) {              // one page's text, a line per line
+// one page's text, a line per line. hide: boxes (PDF space) whose letters are left out (Whiteout, Redact);
+// edits: [box, new words] for edited lines, whose words take the old ones' place, so the reading order stays the same
+async function pageText(pdf, i, hide = [], edits = []) {
   const tc = await (await pdf.getPage(i + 1)).getTextContent();
+  const inBox = (r, x, y) => x >= r[0] - 1 && x <= r[2] + 1 && y >= r[1] - 1 && y <= r[3] + 1;
+  const used = new Set();
   let s = '';
-  for (const it of tc.items) { if (typeof it.str !== 'string') continue; s += it.str; if (it.hasEOL) s += '\n'; }
+  for (const it of tc.items) {
+    if (typeof it.str !== 'string') continue;
+    const m = it.transform, h = Math.hypot(m[2], m[3]) || 1, n = Math.max(1, it.str.length), sc = Math.hypot(m[0], m[1]) || 1;
+    const ux = m[0] / sc, uy = m[1] / sc, cw = (it.width || 0) / n;
+    const at = (d) => [m[4] + ux * d - uy * h * 0.35, m[5] + uy * d + ux * h * 0.35];
+    let str = it.str;
+    if (edits.length && str.trim()) {
+      const e = edits.findIndex(([r]) => inBox(r, ...at((it.width || 0) / 2)));
+      if (e >= 0) { str = used.has(e) ? '' : edits[e][1]; used.add(e); }
+    }
+    if (hide.length && str === it.str && str.trim()) {
+      str = [...str].map((ch, k) => (hide.some((r) => inBox(r, ...at(cw * (k + 0.5)))) ? '' : ch)).join('');
+    }
+    s += str; if (it.hasEOL) s += '\n';
+  }
   return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 const baseName = () => (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
@@ -5382,8 +5601,23 @@ async function exportText(list, copy) {
   busy(true, 'Getting the text…');
   let txt = '';
   try {
+    // the text as the page shows it: edited lines with their new words, words under Whiteout/Redact boxes left out,
+    // and the text boxes you added after the page's own text
     const parts = [];
-    for (const i of list) { const t = await pageText(S.pdf, i); parts.push(list.length > 1 ? `--- Page ${i + 1} ---\n${t}` : t); }
+    for (const i of list) {
+      const inv = invert(S.pages[i].transform);
+      const box = (b) => {
+        const pts = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => apply6(inv, x, y));
+        return [Math.min(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[1]))];
+      };
+      const mine = S.items.filter((it) => it.page === i);
+      const hide = mine.filter((it) => it.kind === 'redact' || it.kind === 'whiteout').map(box);
+      const edits = mine.filter((it) => it.kind === 'text' && it.cover).map((it) => [box(it.cover), it.text]);
+      let t = await pageText(S.pdf, i, hide, edits);
+      const added = mine.filter((it) => (it.kind === 'text' && !it.cover && it.text.trim()) || (it.kind === 'bubble' && it.text?.trim())).sort((a, b) => a.y - b.y || a.x - b.x);
+      if (added.length) t += (t ? '\n\n' : '') + added.map((it) => it.text).join('\n');
+      parts.push(list.length > 1 ? `--- Page ${i + 1} ---\n${t}` : t);
+    }
     txt = parts.join('\n\n');
   } catch (e) { busy(false); alert('Could not get the text:\n' + e.message); return; }
   busy(false);
@@ -5403,8 +5637,15 @@ async function exportPictures(list, kind, { dpi, marks }, copy) {
   const shots = [];
   busy(true, 'Preparing…');
   try {
+    // without markups, the page's content changes still show: edited words, Whiteout and Redact boxes
+    const content = (it) => it.kind === 'redact' || it.kind === 'whiteout' || (it.kind === 'text' && it.cover);
     if (marks && (S.items.some((it) => it.kind !== 'note') || S.hf)) { pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; own = true; }
-    else pdf = S.pdf;
+    else if (!marks && S.items.some(content)) {
+      const keep = { items: S.items, hf: S.hf };
+      let bytes;
+      try { S.items = keep.items.filter(content); S.hf = null; bytes = await buildPdf({ notes: false }); } finally { S.items = keep.items; S.hf = keep.hf; }
+      pdf = await S.pdfjs.getDocument(docParams(bytes)).promise; own = true;
+    } else pdf = S.pdf;
     for (const [k, i] of list.entries()) {
       busy(true, list.length > 1 ? `Drawing page ${i + 1} (${k + 1} of ${list.length})…` : 'Drawing the page…');
       const page = await pdf.getPage(i + 1), one = page.getViewport({ scale: 1 });
@@ -5441,7 +5682,7 @@ async function exportPictures(list, kind, { dpi, marks }, copy) {
     catch (e) { if (e.name === 'AbortError') return; }
     if (dir) {
       try {
-        for (const s of shots) { const h = await dir.getFileHandle(s.name, { create: true }), w = await h.createWritable(); await w.write(s.blob); await w.close(); }
+        for (const s of shots) await writeFile(await dir.getFileHandle(s.name, { create: true }), s.blob);
         toast(`✓ ${shots.length} pictures saved`, `in the folder ${dir.name}`, 4500);
         return;
       } catch (e) { console.warn(e); }
@@ -6424,12 +6665,78 @@ function runCalcs() {                            // → the pages whose results 
 const SCRIPTS_KEY = 'quickpdf.formScripts.v1';
 const scriptsWanted = () => loadJson(SCRIPTS_KEY, true) !== false;
 const SCRIPT = { sb: null, pdf: null, ids: null, user: false, state: new Map() };
-let sandboxLoad = null;
-function loadSandbox() {
-  return (sandboxLoad ||= (async () => {
-    globalThis.__quickpdfQuickJSWasm = await resource('quickjs.wasm');
-    return import(await blobUrl('sandbox.mjs', 'text/javascript'));
-  })());
+// The sandbox runs in a worker of its own. A script that runs on and on (an endless loop, or one eating memory)
+// would otherwise freeze QuickPDF: here the page sees it has stopped answering, ends the worker and carries on.
+const SB_LIMIT = 4000;                         // ms one script event may take before it counts as stuck
+let sandboxUrl = null;
+async function newSandbox(data) {              // → { dispatchEvent, nukeSandbox } once the sandbox has started
+  const url = (sandboxUrl ||= await blobUrl('sandbox-worker.mjs', 'text/javascript'));
+  const wasm = await resource('quickjs.wasm');
+  const w = new Worker(url, { type: 'module', name: 'form scripts' });
+  const sb = {
+    n: 0, pending: new Map(), updates: [], dead: false, ready: false, timer: 0,
+    dispatchEvent(ev) {
+      if (sb.dead) return;
+      const n = ++sb.n;
+      sb.pending.set(n, performance.now());
+      w.postMessage({ t: 'event', n, ev });
+      if (!sb.timer) sb.timer = setInterval(watch, 500);
+    },
+    nukeSandbox() { if (sb.dead) return; sb.dead = true; clearInterval(sb.timer); w.terminate(); },
+  };
+  const watch = () => {
+    const now = performance.now();
+    for (const t of sb.pending.values()) if (now - t > SB_LIMIT) { scriptsStuck(sb, 'stopped responding'); return; }
+    if (!sb.pending.size) { clearInterval(sb.timer); sb.timer = 0; }
+  };
+  return new Promise((ok, fail) => {
+    const giveUp = setTimeout(() => { sb.nukeSandbox(); fail(new Error('the form scripts took too long to start')); }, 8000);
+    const broken = (msg) => { clearTimeout(giveUp); if (sb.ready) scriptsStuck(sb, 'stopped working'); else { sb.nukeSandbox(); fail(new Error(msg)); } };
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (sb.dead) return;
+      if (m.t === 'ready') { clearTimeout(giveUp); sb.ready = true; ok(sb); }
+      else if (m.t === 'done') sb.pending.delete(m.n);
+      else if (m.t === 'update') {
+        const now = performance.now();
+        sb.updates.push(now);
+        while (now - sb.updates[0] > 1000) sb.updates.shift();
+        if (sb.updates.length > 5000) { scriptsStuck(sb, 'kept the page too busy'); return; }
+        window.dispatchEvent(new CustomEvent('updatefromsandbox', { detail: m.d }));
+      } else if (m.t === 'alert') scriptAlert(m.m);
+      else if (m.t === 'error') { if (m.n) sb.pending.delete(m.n); if (m.fatal) broken(m.m); else console.warn('Form script:', m.m); }
+    };
+    w.onerror = (e) => { e.preventDefault?.(); broken(e.message || 'the form scripts failed'); };
+    w.postMessage({ t: 'create', wasm, data });
+  });
+}
+function scriptsStuck(sb, why) {               // end a runaway sandbox; QuickPDF does the plain totals from here on
+  if (SCRIPT.sb !== sb) { sb.nukeSandbox(); return; }
+  const pdf = SCRIPT.pdf;
+  stopScripts();
+  SCRIPT.off = pdf;                            // not again for this file
+  if (pdf !== S.pdf) return;
+  const pages = runCalcs();
+  if (pages?.size) refreshFieldPages(pages);
+  toast(`⚠ This form's own scripts ${why}`, 'QuickPDF stopped them for this file. Totals are still added up; the form\'s other scripts are off.', 9000, true);
+}
+let scriptAlerts = [];
+function scriptAlert(msg) {                    // a form's message: as Adobe shows it, but never a flood of them
+  if (!scriptsOn()) return;
+  const now = Date.now();
+  scriptAlerts = scriptAlerts.filter((t) => now - t < 10000);
+  if (scriptAlerts.length >= 3) { toast('Form message', msg.slice(0, 200), 5000); return; }
+  scriptAlerts.push(now);
+  alert(msg);
+}
+// printing or saving asked for by a script: only straight after a click or key press, and not over and over
+SCRIPT.lastUser = 0;
+for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, () => { SCRIPT.lastUser = Date.now(); }, true);
+function scriptMay(what) {
+  const now = Date.now();
+  if (now - SCRIPT.lastUser > 2000 || now - (SCRIPT['last' + what] || 0) < 10000) return false;
+  SCRIPT['last' + what] = now;
+  return true;
 }
 function stopScripts() {
   const sb = SCRIPT.sb;
@@ -6445,7 +6752,7 @@ function toSandbox(ev, user = true) {
 }
 async function startScripts(pdf, objs, restored) {
   stopScripts();
-  if (!scriptsWanted() || !objs) return false;
+  if (!scriptsWanted() || !objs || SCRIPT.off === pdf) return false;
   const has = (o) => o?.actions && (o.actions instanceof Map ? o.actions.size : Object.keys(o.actions).length);
   const list = objs instanceof Map ? [...objs.values()].flat() : Object.values(objs).flat();
   let docActions = null, order = null, meta = null;
@@ -6454,11 +6761,9 @@ async function startScripts(pdf, objs, restored) {
   if (!list.some(has) && !docActions) return false;          // nothing to run: no sandbox at all
   if (pdf !== S.pdf) return false;
   try {
-    const mod = await loadSandbox();
-    const sb = await mod.QuickJSSandbox();
+    const sb = await newSandbox({ objects: objs, calculationOrder: order, appInfo: { platform: navigator.platform, language: navigator.language },
+                                  docInfo: { ...(meta?.info || {}), filename: S.fileName || '', numPages: pdf.numPages, actions: docActions } });
     if (pdf !== S.pdf) { sb.nukeSandbox(); return false; }
-    sb.create({ objects: objs, calculationOrder: order, appInfo: { platform: navigator.platform, language: navigator.language },
-                docInfo: { ...(meta?.info || {}), filename: S.fileName || '', numPages: pdf.numPages, actions: docActions } });
     Object.assign(SCRIPT, { sb, pdf, ids: new Set(list.map((o) => o.id)), user: false, state: new Map() });
   } catch (e) { console.warn('Form scripts could not start; doing plain sums instead', e); stopScripts(); return false; }
   toSandbox({ id: 'doc', name: 'Open' }, false);
@@ -6478,8 +6783,8 @@ window.addEventListener('updatefromsandbox', (e) => {
   if (!scriptsOn()) return;
   const d = { ...(e.detail || {}) }, { id, siblings, command, value } = d;
   if (!id) {
-    if (command === 'print') printDoc();
-    else if (command === 'SaveAs') saveAs();
+    if (command === 'print') { if (scriptMay('Print')) printDoc(); }
+    else if (command === 'SaveAs') { if (scriptMay('Save')) saveAs(); }
     else if (command === 'page-num') goToPage(value);
     else if (command === 'FirstPage') goToPage(0);
     else if (command === 'LastPage') goToPage(S.pages.length - 1);
