@@ -632,7 +632,7 @@ async function openFile(file, handle = null) {
       if (!(await unlock())) return false;
       pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
     }
-    let items = [], hf = null;
+    let items = [], hf = null, wm = null;
     // Our own earlier annotations? Lift them off the pages so they are editable again.
     let custom = null;
     try {
@@ -644,7 +644,7 @@ async function openFile(file, handle = null) {
         const res = await liftLayer(bytes, JSON.parse(custom));
         if (res) {
           closeDoc(pdf);
-          bytes = res.bytes; items = res.items; hf = res.hf || null; Object.assign(S.images, res.images);
+          bytes = res.bytes; items = res.items; hf = res.hf || null; wm = res.wm || null; Object.assign(S.images, res.images);
           pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
         }
       } catch (e) { console.warn('Could not restore annotations as editable', e); }
@@ -664,7 +664,7 @@ async function openFile(file, handle = null) {
     if (token !== S.docToken) { closeDoc(pdf); return false; }
     if (S.pdf) closeDoc(S.pdf);
     if (NOTE) closeNote(true);
-    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, others, undo: [], redo: [],
+    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, others, undo: [], redo: [],
                        dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false });
     bmSel = bmCur = null;
     if (bm.length && outlineMode && sideTab() !== 'bm') setSideTab('bm');      // the file asks to open with its bookmarks showing
@@ -739,7 +739,7 @@ async function liftLayer(bytes, meta) {
   doc.catalog.delete(P.PDFName.of(META_KEY + 'Images'));
   info.delete(P.PDFName.of(META_KEY));
   pruneUnreferenced(doc);
-  return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items, images, hf: meta.hf || null };
+  return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items, images, hf: meta.hf || null, wm: meta.wm || null };
 }
 // Drop every object nothing in the file refers to any more (what we took out on reopening), so saving
 // again and again doesn't make the file grow.
@@ -1425,7 +1425,7 @@ function renderAnnots(pi) {
   }
   const ed = S.editor?.item;
   if (ed?.cover && ed.page === pi && !S.items.includes(ed)) ann = itemSvg(ed, S.zoom) + ann;   // a new edit: cover the original while typing
-  pg.hl.innerHTML = hl;
+  pg.hl.innerHTML = wmSvg(S.wm, pi, S.pages.length, pg.w, pg.h) + hl;
   pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '');
   if (LOUPE.on && LOUPE.pg === pg) { LOUPE.dirty = true; drawLoupe(); }
 }
@@ -1444,6 +1444,7 @@ function undo() {
   if (S.editor) commitEditor();
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
   if (!S.undo.length) return;
+  if (S.undo.at(-1)?.wm !== undefined) { S.redo.push({ wm: JSON.stringify(S.wm || null) }); S.wm = JSON.parse(S.undo.pop().wm); changed(); return; }
   if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
   if (S.undo.at(-1)?.bm !== undefined && !S.undo.at(-1).doc) { bmRestore(S.undo.pop(), S.redo); return; }
   if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
@@ -1456,6 +1457,7 @@ function undo() {
 }
 function redo() {
   if (!S.redo.length) return;
+  if (S.redo.at(-1)?.wm !== undefined) { S.undo.push({ wm: JSON.stringify(S.wm || null) }); S.wm = JSON.parse(S.redo.pop().wm); changed(); return; }
   if (S.redo.at(-1)?.hf !== undefined) { S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.redo.pop().hf); changed(); return; }
   if (S.redo.at(-1)?.bm !== undefined && !S.redo.at(-1).doc) { bmRestore(S.redo.pop(), S.undo); return; }
   if (typeof S.redo.at(-1) === 'object') { restoreDocState(S.redo.pop(), S.undo); return; }
@@ -3554,9 +3556,20 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     if (hfPages.size) { const f = HF_FONTS[hf.font] || HF_FONTS.sans; hfFont = await doc.embedFont(f[hf.bold ? 1 : 0]); hfSet = new Set(hfFont.getCharacterSet()); }
   }
   for (const i of hfPages) if (!byPage.has(i)) byPage.set(i, []);
+  // the watermark: the pages it shows on, and its font
+  const wm = S.wm, wmPages = new Set();
+  let wmFont = null, wmSet = null;
+  for (let i = 0; wm && i < pages.length; i++) if (!redactPages.has(i) && wmOn(wm, i, pages.length)) { wmPages.add(i); if (!byPage.has(i)) byPage.set(i, []); }
+  if (wmPages.size && wm.kind !== 'image') {
+    const face = (STAMP_FONTS[wm.font] || STAMP_FONTS.sans)[1];
+    if (face === 'Oswald-Bold') { await loadFontkit(); doc.registerFontkit(window.fontkit); wmFont = await doc.embedFont(await resource('stampfont/oswald-700.woff'), { subset: true }); }
+    else wmFont = await doc.embedFont(face);
+    wmSet = new Set(wmFont.getCharacterSet());
+  }
   const usedImages = {}, embedded = {};
   for (const it of S.items) if (it.img && S.images[it.img] && !redactPages.has(it.page)) usedImages[it.img] = S.images[it.img];
   if (hfPages.size) for (const slot of HF_SLOTS) { const p = hfPic(hf, slot); if (p) usedImages[p.img] = S.images[p.img]; }
+  if (wmPages.size && wm.kind === 'image') usedImages[wm.img] = S.images[wm.img];
   for (const [key, url] of Object.entries(usedImages)) embedded[key] = await doc.embedPng(dataUrlBytes(url));
   for (const [pi, list] of byPage) {
     if (redactPages.has(pi) || !pages[pi]) continue;
@@ -3597,6 +3610,8 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     };
     const ops = [P.pushGraphicsState(), P.concatTransformationMatrix(...invert(S.pages[pi].transform)),
                  P.setLineCap(P.LineCapStyle.Round), P.setLineJoin(P.LineJoinStyle.Round)];
+    if (wmPages.has(pi)) ops.push(...wmOps(wm, pi, pages.length, S.pages[pi].w, S.pages[pi].h, { font: wmFont, set: wmSet, imageName: ctx.imageName, ink: ctx.inkState,
+                                                 name: () => (ctx.fnames.wm ||= page.node.newFontDictionary('QPWM', wmFont.ref)) }));
     if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet, ctx.imageName));
     for (const it of list) ops.push(...itemOps(it, ctx));
     ops.push(P.popGraphicsState());
@@ -3606,14 +3621,14 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   if (!redacted) {
     const info = doc.getInfoDict();
     const keys = Object.keys(usedImages);
-    if ((S.items.some((it) => it.kind !== 'note') || S.hf) && keys.length) {
+    if ((S.items.some((it) => it.kind !== 'note') || S.hf || S.wm) && keys.length) {
       const dict = doc.context.obj({});
       for (const k of keys) dict.set(P.PDFName.of(k), doc.context.register(doc.context.stream(dataUrlBytes(usedImages[k]), { Type: 'QuickPDFImage' })));
       doc.catalog.set(P.PDFName.of(META_KEY + 'Images'), doc.context.register(dict));   // not in Info: viewers list Info entries
     }
     // comments are real PDF annotations, read back from the page on reopening: not part of our own list
     const mine = S.items.filter((it) => it.kind !== 'note');
-    if (mine.length || S.hf) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: mine, ...(S.hf ? { hf: S.hf } : {}) })));
+    if (mine.length || S.hf || S.wm) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: mine, ...(S.hf ? { hf: S.hf } : {}), ...(S.wm ? { wm: S.wm } : {}) })));
     if (notes) addNoteAnnots(doc, pages);
     if (S.bmTouched) writeOutline(doc, S.bm);
     return doc.save({ useObjectStreams: false });
@@ -3643,7 +3658,7 @@ async function rasterPage(i) {        // page + its annotations as one flat imag
   const g = c.getContext('2d');
   await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: AM() }).promise;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${pg.w} ${pg.h}">` +
-              hfSvg(S.hf, i, S.pages.length, pg.w, pg.h, true) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' || it.kind === 'note' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
+              wmSvg(S.wm, i, S.pages.length, pg.w, pg.h, true) + hfSvg(S.hf, i, S.pages.length, pg.w, pg.h, true) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' || it.kind === 'note' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
   const hls = S.items.filter((it) => it.page === i && it.kind === 'highlight');
   if (hls.length) {
     g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5;
@@ -3819,7 +3834,7 @@ async function askOwner(why) {                   // the permissions password, ch
   }
 }
 function changeKind() {                          // what saving would change, for the author's limits
-  if (S.items.some((i) => i.kind !== 'note') || S.hf || S.baseBytes !== S.lock?.plain || FORM.on) return 'other';
+  if (S.items.some((i) => i.kind !== 'note') || S.hf || S.wm || S.baseBytes !== S.lock?.plain || FORM.on) return 'other';
   if (S.items.length) return 'annotate';
   if (Object.keys(S.formVals || {}).length) return 'forms';
   return 'none';
@@ -4130,7 +4145,7 @@ async function writeDraft() {
   DRAFT.busy = true;
   try {
     let meta = { session: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
-                 images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, form: { ...S.formVals },
+                 images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, form: { ...S.formVals },
                  handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
                  bm: S.bmTouched ? JSON.stringify(S.bm) : null };
     const plain = S.baseBytes;
@@ -4190,7 +4205,7 @@ async function offerRecovery() {
     const its = (() => { try { return JSON.parse(m.items || '[]'); } catch (e) { return []; } })(), f = Object.keys(m.form || {}).length;
     const c = its.filter((i) => i.kind === 'note').length, n = its.length - c;
     const what = [n ? `${n} markup${n === 1 ? '' : 's'}` : '', c ? `${c} comment${c === 1 ? '' : 's'}` : '', f ? 'form answers' : '',
-                  m.hf ? 'header & footer' : ''].filter(Boolean).join(', ') || (m.sealed ? 'changes (needs its password)' : 'page changes');
+                  m.hf ? 'header & footer' : '', m.wm ? 'watermark' : ''].filter(Boolean).join(', ') || (m.sealed ? 'changes (needs its password)' : 'page changes');
     return `<div class="rec-item"><div class="rec-txt"><b>${esc(m.name)}</b><span>Changed ${esc(whenText(m.time))} · ${esc(what)}</span></div>` +
            `<button class="primary" data-rec="${esc(m.session)}">Recover</button><button data-drop="${esc(m.session)}">Discard</button></div>`;
   }).join('');
@@ -4221,6 +4236,7 @@ async function recoverDraft(session) {
   Object.assign(S.images, meta.images || {});
   S.items = JSON.parse(meta.items || '[]');
   S.hf = meta.hf ? JSON.parse(meta.hf) : null;
+  S.wm = meta.wm ? JSON.parse(meta.wm) : null;
   if (meta.bm) { S.bm = JSON.parse(meta.bm); S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); renderBookmarks(); }
   S.nextId = S.items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
   S.undo = []; S.redo = []; S.selected = new Set();
@@ -5811,11 +5827,11 @@ async function exportPictures(list, kind, { dpi, marks }, copy) {
   try {
     // without markups, the page's content changes still show: edited words, Whiteout and Redact boxes
     const content = (it) => it.kind === 'redact' || it.kind === 'whiteout' || (it.kind === 'text' && it.cover);
-    if (marks && (S.items.some((it) => it.kind !== 'note') || S.hf)) { pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; own = true; }
+    if (marks && (S.items.some((it) => it.kind !== 'note') || S.hf || S.wm)) { pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; own = true; }
     else if (!marks && S.items.some(content)) {
-      const keep = { items: S.items, hf: S.hf };
+      const keep = { items: S.items, hf: S.hf, wm: S.wm };
       let bytes;
-      try { S.items = keep.items.filter(content); S.hf = null; bytes = await buildPdf({ notes: false }); } finally { S.items = keep.items; S.hf = keep.hf; }
+      try { S.items = keep.items.filter(content); S.hf = null; S.wm = null; bytes = await buildPdf({ notes: false }); } finally { S.items = keep.items; S.hf = keep.hf; S.wm = keep.wm; }
       pdf = await S.pdfjs.getDocument(docParams(bytes)).promise; own = true;
     } else pdf = S.pdf;
     for (const [k, i] of list.entries()) {
@@ -6448,7 +6464,7 @@ function hfApply(next) {
 function wireHeaderFooter() {
   $('#b-ocr').onclick = openOcr;
   $('#b-more').onclick = toggleMoreMenu;
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, shrink: openShrink, compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
@@ -6499,6 +6515,182 @@ function wireHeaderFooter() {
   $('#hf-cancel').onclick = () => $('#dlg-hf').close();
   $('#hf-remove').onclick = () => { $('#dlg-hf').close(); hfApply(null); };
   $('#hf-ok').onclick = () => { hfRead(); if ($('#hf-ok').disabled) return; $('#dlg-hf').close(); hfApply({ ...hfEdit }); };
+}
+
+/* ============================== Watermark ============================== */
+// One watermark for the whole document (S.wm), like the header & footer: drawn on every page it applies to,
+// on screen and when saving, over the page as see-through ink (multiply), so the page always shows through.
+// In the saved PDF it is marked as decoration (an Artifact), so screen readers and copy-paste skip it.
+const WM_KEY = 'quickpdf.wm.v1', WM_COLORS = ['#808080', '#d32f2f', '#1e40af', '#2e7d32'];
+const WM_PRESETS = ['COPY', 'DRAFT', 'CONFIDENTIAL'];
+const wmDefaults = () => ({ kind: 'text', text: 'DRAFT', img: null, ar: 1, color: '#808080', font: 'sans', opacity: 0.25, angle: 'diag', size: 100, pos: 'c', apply: 'all', range: '' });
+function wmLastUsed() {
+  const v = loadJson(WM_KEY, null);
+  if (!v) return wmDefaults();
+  const wm = { ...wmDefaults(), ...v };
+  if (v.picData && wm.img) S.images[wm.img] = v.picData;
+  delete wm.picData;
+  if (wm.kind === 'image' && !S.images[wm.img]) wm.kind = 'text';
+  return wm;
+}
+const wmOn = (wm, i, n) => {
+  if (!wm || (wm.kind === 'image' ? !S.images[wm.img] : !(wm.text || '').trim())) return false;
+  if (wm.apply !== 'list') return true;
+  const set = parsePages(wm.range || '', n);
+  return set instanceof Set && set.has(i);
+};
+// Where it goes on page i (page coordinates as shown): centre, turn (degrees), and the size of the
+// unturned text or picture. It fits inside its area whatever the angle, then Size scales it down.
+function wmLayout(wm, i, n, W, H) {
+  if (!wmOn(wm, i, n)) return null;
+  const top = wm.pos === 't', bot = wm.pos === 'b';
+  const BW = W * 0.86, BH = top || bot ? H * 0.24 : H * 0.86, cx = W / 2, cy = top ? H * 0.16 : bot ? H * 0.84 : H / 2;
+  const rot = wm.angle === 'flat' ? 0 : -Math.atan2(BH, BW) * 180 / Math.PI, a = Math.abs(rot) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const k = clamp(+wm.size || 100, 10, 100) / 100;
+  if (wm.kind === 'image') {
+    const ar = wm.ar || 1, h = Math.min(BW / (ar * c + s), BH / (ar * s + c)) * k;
+    return { cx, cy, rot, w: h * ar, h };
+  }
+  const text = wm.text.trim(), u = stampUnits(text, wm), fs = Math.min(BW / (u * c + 0.72 * s), BH / (u * s + 0.72 * c)) * k;
+  return { cx, cy, rot, text, fs, w: u * fs, h: fs * 0.72 };
+}
+// inline: the picture as data (for drawing into an image), otherwise the cached picture link
+function wmSvg(wm, i, n, W, H, inline) {
+  const L = wmLayout(wm, i, n, W, H);
+  if (!L) return '';
+  const body = wm.kind === 'image'
+    ? `<image href="${inline ? S.images[wm.img] : imgHref(wm.img)}" x="${L.cx - L.w / 2}" y="${L.cy - L.h / 2}" width="${L.w}" height="${L.h}" preserveAspectRatio="none"/>`
+    : `<text x="${L.cx - L.w / 2}" y="${L.cy + L.h / 2}" font-family="${esc(stampFontCss(wm))}" font-weight="bold" font-size="${L.fs}" textLength="${L.w}" ` +
+      `lengthAdjust="spacingAndGlyphs" fill="${esc(wm.color || '#808080')}" xml:space="preserve">${esc(L.text)}</text>`;
+  return `<g class="wm" opacity="${clamp(+wm.opacity || 0.25, 0.03, 1)}" transform="rotate(${L.rot} ${L.cx} ${L.cy})">${body}</g>`;
+}
+// PDF operators for page i, inside the same flipped page space the annotations use
+function wmOps(wm, i, n, W, H, f) {
+  const P = PDFLib, L = wmLayout(wm, i, n, W, H);
+  if (!L) return [];
+  const a = (L.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a), { cx, cy } = L;
+  const ops = [P.beginMarkedContent('Artifact'), P.pushGraphicsState(), P.setGraphicsState(f.ink(clamp(+wm.opacity || 0.25, 0.03, 1))),
+               P.concatTransformationMatrix(c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy)];
+  if (wm.kind === 'image') ops.push(P.concatTransformationMatrix(L.w, 0, 0, -L.h, cx - L.w / 2, cy + L.h / 2), P.drawObject(f.imageName(wm.img)));
+  else {
+    const label = [...L.text].filter((ch) => f.set.has(ch.codePointAt(0))).join('');
+    if (label) {
+      const squeeze = (L.w / (f.font.widthOfTextAtSize(label, L.fs) || 1)) * 100;     // the same width as on screen
+      ops.push(P.setFillingRgbColor(...hexRgb(wm.color || '#808080')), P.beginText(), P.setFontAndSize(f.name(), L.fs), P.setCharacterSqueeze(squeeze),
+               P.setTextMatrix(1, 0, 0, -1, cx - L.w / 2, cy + L.h / 2), P.showText(f.font.encodeText(label)), P.endText());
+    }
+  }
+  ops.push(P.popGraphicsState(), P.endMarkedContent());
+  return ops;
+}
+
+// ---- the Watermark window ----
+let wmEdit = null, wmPrevPage = 0;
+function openWatermark() {
+  if (FORM.on) return;
+  if (!S.pdf) { status('Open a PDF first.', 3000); return; }
+  if (S.editor) commitEditor();
+  wmEdit = S.wm ? { ...S.wm } : wmLastUsed();
+  wmPrevPage = Math.min(currentPage(), S.pages.length - 1);
+  $('#wm-preview').dataset.key = '';
+  wmFill();
+  $('#wm-remove').style.display = S.wm ? '' : 'none';
+  $('#dlg-wm').showModal();
+  wmRead();
+  if (wmEdit.kind === 'text') $('#wm-text').select();
+}
+function wmFill() {
+  $('#wm-text').value = wmEdit.text || '';
+  $('#wm-font').value = wmEdit.font in STAMP_FONTS ? wmEdit.font : 'sans';
+  $(wmEdit.angle === 'flat' ? '#wm-a-flat' : '#wm-a-diag').checked = true;
+  $('#wm-p-' + (wmEdit.pos || 'c')).checked = true;
+  $('#wm-size').value = wmEdit.size; $('#wm-opacity').value = Math.round(wmEdit.opacity * 100);
+  $('#wm-apply').value = wmEdit.apply; $('#wm-range').value = wmEdit.range || '';
+  $('#wm-color-any').value = wmEdit.color;
+}
+function wmRead() {
+  Object.assign(wmEdit, { text: $('#wm-text').value, font: $('#wm-font').value, angle: $('#wm-a-flat').checked ? 'flat' : 'diag',
+    pos: $('#wm-p-t').checked ? 't' : $('#wm-p-b').checked ? 'b' : 'c', size: +$('#wm-size').value, opacity: +$('#wm-opacity').value / 100,
+    apply: $('#wm-apply').value, range: $('#wm-range').value.trim() });
+  const pic = wmEdit.kind === 'image' && S.images[wmEdit.img];
+  $('#dlg-wm').classList.toggle('is-pic', !!pic);
+  $('#wm-pic').innerHTML = pic ? `<img src="${imgHref(wmEdit.img)}" alt=""><span>Picture watermark</span><button type="button" id="wm-pic-del" title="Use text instead">✕ Use text instead</button>` : '';
+  $('#wm-presets').querySelectorAll('[data-wm]').forEach((b) => b.classList.toggle('on', !pic && b.dataset.wm === wmEdit.text.trim()));
+  $('#wm-colors').querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === wmEdit.color));
+  $('#wm-colors .custom').classList.toggle('on', !WM_COLORS.includes(wmEdit.color));
+  if (!WM_COLORS.includes(wmEdit.color)) $('#wm-colors .custom').style.background = wmEdit.color; else $('#wm-colors .custom').style.background = '';
+  $('#wm-size-val').textContent = wmEdit.size >= 100 ? 'Fills the area' : wmEdit.size + '%';
+  $('#wm-opacity-val').textContent = wmEdit.opacity <= 0.15 ? 'Faint' : wmEdit.opacity <= 0.3 ? 'Light' : wmEdit.opacity <= 0.45 ? 'Medium' : 'Strong';
+  $('#wm-range').style.display = wmEdit.apply === 'list' ? '' : 'none';
+  let err = '';
+  if (wmEdit.apply === 'list') { const r = parsePages(wmEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
+  if (!pic && !wmEdit.text.trim()) err = 'Type the watermark\'s wording, or choose a picture.';
+  $('#wm-err').textContent = err;
+  $('#wm-ok').disabled = !!err;
+  wmPreview();
+}
+async function wmPreview() {
+  const pg = S.pages[wmPrevPage], box = $('#wm-preview');
+  if (!pg) return;
+  const n = S.pages.length, dpr = window.devicePixelRatio || 1;
+  $('#wm-pv-label').innerHTML = `Page ${wmPrevPage + 1} of ${n}<small>${wmOn(wmEdit, wmPrevPage, n) ? '' : 'No watermark on this page'}</small>`;
+  $('#wm-pv-prev').disabled = wmPrevPage <= 0; $('#wm-pv-next').disabled = wmPrevPage >= n - 1;
+  const wpx = 300, hpx = Math.round(wpx * pg.h / pg.w), key = `${wmPrevPage}`;
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const c = document.createElement('canvas'), vp = pg.proxy.getViewport({ scale: (wpx * dpr) / pg.w });
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    box.style.width = wpx + 'px'; box.style.height = hpx + 'px';
+    box.innerHTML = ''; box.appendChild(c);
+    box.insertAdjacentHTML('beforeend', `<svg class="wm-ink" viewBox="0 0 ${pg.w} ${pg.h}" preserveAspectRatio="none"></svg><svg viewBox="0 0 ${pg.w} ${pg.h}" preserveAspectRatio="none"></svg>`);
+    try { await pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp, annotationMode: AM() }).promise; } catch (e) { /* ignore */ }
+  }
+  const [ink, top] = box.querySelectorAll('svg');
+  if (!ink) return;
+  ink.innerHTML = wmSvg(wmEdit, wmPrevPage, n, pg.w, pg.h) + S.items.filter((it) => it.page === wmPrevPage && (it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('');
+  top.innerHTML = S.items.filter((it) => it.page === wmPrevPage && !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('');
+}
+async function wmUsePicture(file) {
+  const pic = await hfLoadPicture(file);
+  if (!pic) return;
+  Object.assign(wmEdit, { kind: 'image', img: pic.img, ar: pic.ar });
+  if (wmEdit.color === '#808080' && wmEdit.opacity <= 0.25) wmEdit.opacity = 0.2;
+  wmRead();
+}
+function wmApply(next) {
+  if (next) {
+    if (next.kind !== 'image') { next.img = null; next.text = next.text.trim(); }
+    const keep = { ...next, picData: next.kind === 'image' ? S.images[next.img] : null };
+    if (!hfStore(WM_KEY, keep)) hfStore(WM_KEY, { ...next, kind: 'text', img: null });   // too big to remember with its picture
+  }
+  S.undo.push({ wm: JSON.stringify(S.wm || null) }); S.redo = [];
+  S.wm = next;
+  changed();
+  status(next ? 'Watermark added. Ctrl+Z undoes; Watermark… again to change it.' : 'Watermark removed.', 6000);
+}
+function wireWatermark() {
+  $('#wm-colors').innerHTML = WM_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('wm-color-any');
+  $('#wm-form').addEventListener('input', wmRead);
+  $('#wm-form').addEventListener('change', wmRead);
+  $('#wm-colors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { wmEdit.color = b.dataset.c; wmRead(); } };
+  $('#wm-color-any').addEventListener('input', (e) => { e.stopPropagation(); wmEdit.color = e.target.value; wmRead(); });
+  $('#wm-presets').onclick = (e) => {
+    const b = e.target.closest('[data-wm]');
+    if (b) { wmEdit.kind = 'text'; $('#wm-text').value = b.dataset.wm; wmRead(); return; }
+    if (e.target.closest('#wm-pic-add')) $('#wm-pic-file').click();
+  };
+  $('#wm-text').addEventListener('input', () => { if (wmEdit.kind === 'image') wmEdit.kind = 'text'; }, true);
+  $('#wm-pic-file').onchange = (e) => { wmUsePicture(e.target.files[0]); e.target.value = ''; };
+  $('#wm-pic').onclick = (e) => { if (e.target.closest('#wm-pic-del')) { wmEdit.kind = 'text'; wmRead(); $('#wm-text').focus(); } };
+  $('#dlg-wm').addEventListener('paste', (e) => {
+    const file = [...(e.clipboardData?.files || [])].find((f) => /^image\//.test(f.type));
+    if (file) { e.preventDefault(); wmUsePicture(file); }
+  });
+  $('#wm-pv-prev').onclick = () => { wmPrevPage = Math.max(0, wmPrevPage - 1); wmPreview(); };
+  $('#wm-pv-next').onclick = () => { wmPrevPage = Math.min(S.pages.length - 1, wmPrevPage + 1); wmPreview(); };
+  $('#wm-cancel').onclick = () => $('#dlg-wm').close();
+  $('#wm-remove').onclick = () => { $('#dlg-wm').close(); wmApply(null); };
+  $('#wm-ok').onclick = () => { wmRead(); if ($('#wm-ok').disabled) return; $('#dlg-wm').close(); wmApply({ ...wmEdit }); };
 }
 
 /* ============================== Find (Ctrl+F) ============================== */
@@ -8813,7 +9005,16 @@ function buildToolbar() {
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
     for (const k in DROPS) if (e.target.closest('#b-' + k)) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleDropMenu(k); return; }
     if (e.target.closest('#b-hide')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); toggleHideMenu(); return; }
-    if (e.target.closest('#b-sign')) { closeStampMenu(); toggleSigMenu(); return; }
+    if (e.target.closest('#b-sign')) {
+      closeStampMenu();
+      // one click gets your ★ favourite ready to place; the list still opens to pick another instead
+      const opening = !$('#sig-menu').classList.contains('open'), fav = sigById(S.sigs.fav) || S.sigs.items[0];
+      if (opening && S.pdf && fav) {
+        S.activeSig = fav.id; setTool('signature');
+        status(`${fav.name}: click the page to place it, or drag to set the size. Or pick another signature from the list. Esc to cancel.`);
+      }
+      toggleSigMenu(); return;
+    }
     if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
   };
@@ -8829,6 +9030,7 @@ function buildToolbar() {
   requestAnimationFrame(fitToolbar);
   wireOrganizer();
   wireHeaderFooter();
+  wireWatermark();
   $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
     '<div class="sep"></div><button data-act="redacted"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';

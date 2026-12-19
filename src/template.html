@@ -753,6 +753,46 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #dlg-hf .hf-dates label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #dlg-hf .hf-dates .hint { color: #6a717c; font-size: 12px; }
 #dlg-hf .danger-btn { color: #c62828; }
+#dlg-wm { width: 760px; max-width: 96vw; }
+#dlg-wm .wm-body { display: flex; gap: 22px; align-items: flex-start; }
+#dlg-wm .wm-opts { flex: 1; min-width: 0; }
+#wm-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+#wm-presets button { font-weight: 700; letter-spacing: .04em; padding: 5px 11px; }
+#wm-presets button.on { background: #e3ecfb; border-color: #436cc0; color: #23468f; }
+#wm-presets #wm-pic-add { font-weight: normal; letter-spacing: 0; margin-left: auto; }
+#wm-text { width: 100%; box-sizing: border-box; padding: 7px 9px; font-size: 14px; }
+#dlg-wm.is-pic #wm-text, #dlg-wm.is-pic .wm-t { display: none; }
+#wm-pic { display: flex; align-items: center; gap: 10px; font-size: 13px; background: #f4f6f9; border: 1px solid #e1e5eb; border-radius: 8px; padding: 5px 8px; }
+#wm-pic:empty { display: none; }
+#wm-pic img { height: 34px; max-width: 110px; object-fit: contain; background: #fff; border: 1px solid #e1e5eb; border-radius: 4px; padding: 2px; }
+#wm-pic button { margin-left: auto; padding: 2px 9px; }
+#dlg-wm .wm-grid { display: grid; grid-template-columns: 82px 1fr; gap: 11px 10px; align-items: center; margin-top: 14px; }
+#dlg-wm .wm-grid > span { font-weight: 600; font-size: 13px; }
+#dlg-wm .wm-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+#wm-size, #wm-opacity { width: 190px; } #wm-range { width: 120px; }
+#wm-colors { display: flex; gap: 7px; align-items: center; }
+#wm-colors .swatch { width: 22px; height: 22px; }
+#wm-colors .swatch.on { outline: 2px solid #333; outline-offset: 2px; }
+#wm-colors .swatch.custom { position: relative; display: inline-flex; align-items: center; justify-content: center; background: conic-gradient(#e53935, #ffeb3b, #43a047, #1e88e5, #8e24aa, #e53935); overflow: hidden; }
+#wm-colors .swatch.custom span { color: #fff; font-weight: 800; font-size: 14px; text-shadow: 0 0 3px #000; pointer-events: none; }
+#wm-colors .swatch.custom.on span { display: none; }
+#wm-colors .swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
+#dlg-wm .wm-seg { display: inline-flex; justify-self: start; border: 1px solid #c9cfd8; border-radius: 7px; overflow: hidden; font-size: 13px; }
+#dlg-wm .wm-seg label { cursor: pointer; }
+#dlg-wm .wm-seg input { position: absolute; opacity: 0; pointer-events: none; }
+#dlg-wm .wm-seg span { display: block; padding: 5px 12px; border-left: 1px solid #c9cfd8; background: #fff; }
+#dlg-wm .wm-seg label:first-child span { border-left: 0; }
+#dlg-wm .wm-seg input:checked + span { background: #436cc0; color: #fff; }
+#dlg-wm .wm-seg input:focus-visible + span { outline: 2px solid #436cc0; outline-offset: -3px; }
+#wm-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 8px; }
+#dlg-wm .wm-side { flex: none; width: 300px; }
+#wm-preview { position: relative; background: #fff; box-shadow: 0 1px 6px #0003; border: 1px solid #d5dae2; }
+#wm-preview canvas, #wm-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#wm-preview svg.wm-ink { mix-blend-mode: multiply; }
+#dlg-wm .wm-pvnav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12.5px; }
+#wm-pv-label { min-width: 150px; text-align: center; line-height: 1.3; }
+#wm-pv-label small { display: block; color: #6a717c; font-size: 11.5px; min-height: 15px; }
+#dlg-wm .danger-btn { color: #c62828; }
 #dlg-settings .set-sec { padding: 12px 0; border-top: 1px solid #e3e7ee; }
 #dlg-settings .set-sec:first-of-type { border-top: 0; padding-top: 2px; }
 #dlg-settings .set-h { font-weight: 700; }
@@ -1057,6 +1097,31 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   </div></div></form>
   <div class="row"><button id="hf-remove" class="danger-btn">Remove header &amp; footer</button><span class="grow"></span><button id="hf-cancel">Cancel</button><button class="primary" id="hf-ok">Apply</button></div>
 </dialog>
+<dialog id="dlg-wm">
+  <h2>Watermark</h2>
+  <form id="wm-form" onsubmit="return false"><div class="wm-body"><div class="wm-opts">
+    <div id="wm-presets"><button type="button" data-wm="COPY">COPY</button><button type="button" data-wm="DRAFT">DRAFT</button><button type="button" data-wm="CONFIDENTIAL">CONFIDENTIAL</button>
+      <button type="button" id="wm-pic-add" title="Use a picture, such as a company logo (or paste one with Ctrl+V)">🖼 Picture…</button>
+      <input type="file" id="wm-pic-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden></div>
+    <input id="wm-text" placeholder="Or type your own wording" maxlength="60" autocomplete="off">
+    <div id="wm-pic"></div>
+    <div class="wm-grid">
+      <span class="wm-t">Colour</span><div class="wm-t" id="wm-colors"></div>
+      <span class="wm-t">Font</span><div class="wm-t"><select id="wm-font"><option value="sans">Plain (Helvetica)</option><option value="narrow">Narrow (Oswald)</option><option value="serif">Classic (Times)</option><option value="mono">Typewriter (Courier)</option></select></div>
+      <span>Direction</span><div class="wm-seg"><label><input type="radio" name="wm-angle" id="wm-a-diag"><span>⟋ Diagonal</span></label><label><input type="radio" name="wm-angle" id="wm-a-flat"><span>— Straight</span></label></div>
+      <span>Position</span><div class="wm-seg"><label><input type="radio" name="wm-pos" id="wm-p-t"><span>Top</span></label><label><input type="radio" name="wm-pos" id="wm-p-c"><span>Centre</span></label><label><input type="radio" name="wm-pos" id="wm-p-b"><span>Bottom</span></label></div>
+      <span>Size</span><div class="wm-inline"><input type="range" id="wm-size" min="20" max="100" step="1"><span id="wm-size-val" class="hint"></span></div>
+      <span>Strength</span><div class="wm-inline"><input type="range" id="wm-opacity" min="6" max="60" step="1"><span id="wm-opacity-val" class="hint"></span></div>
+      <span>Pages</span><div class="wm-inline"><select id="wm-apply"><option value="all">All pages</option><option value="list">These pages…</option></select><input id="wm-range" placeholder="e.g. 2-5, 8"></div>
+    </div>
+    <div id="wm-err"></div>
+    <p class="hint">The watermark goes over the page as see-through ink, so the words underneath stay readable. On All pages, pages added later get it too.</p>
+  </div><div class="wm-side">
+    <div id="wm-preview"></div>
+    <div class="wm-pvnav"><button type="button" id="wm-pv-prev" title="Previous page">◀</button><span id="wm-pv-label"></span><button type="button" id="wm-pv-next" title="Next page">▶</button></div>
+  </div></div></form>
+  <div class="row"><button id="wm-remove" class="danger-btn">Remove watermark</button><span class="grow"></span><button id="wm-cancel">Cancel</button><button class="primary" id="wm-ok">Apply</button></div>
+</dialog>
 <dialog id="dlg-settings">
   <h2>Settings</h2>
   <div class="set-sec"><div class="set-h">Signatures</div><div class="set-info" id="set-sig-info"></div>
@@ -1244,6 +1309,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="hide-menu" role="menu"></div>
 <div id="more-menu" role="menu">
   <button data-act="hf"><span class="ico">☰</span><span class="name">Header &amp; footer…<span class="sub">page numbers, dates, a logo on every page</span></span></button>
+  <button data-act="wm"><span class="ico">⧄</span><span class="name">Watermark…<span class="sub">DRAFT, COPY, CONFIDENTIAL or a logo across the pages</span></span></button>
   <button data-act="shrink"><span class="ico">📦</span><span class="name">Shrink…<span class="sub">a smaller file, for email</span></span></button>
   <div class="sep"></div>
   <button data-act="compare"><span class="ico">⇄</span><span class="name">Compare with another version…<span class="sub">see what changed, side by side</span></span></button>

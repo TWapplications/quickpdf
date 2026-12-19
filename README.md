@@ -10,7 +10,7 @@ Tools: text, highlight, box and circle outlines, line, underline, arrow, signatu
 
 Pictures (PNG, JPG, GIF, WebP, BMP) open as PDFs, one page each. OCR reads the words on scanned pages (English, using Tesseract inside the page) and adds them as hidden text, so you can find, select and copy them.
 
-More ▾ → Header & footer adds page numbers, dates or text to every page. More ▾ → Shrink makes a PDF smaller for email: big scans and photos are saved at less detail (four levels), and the file is packed tightly.
+More ▾ → Header & footer adds page numbers, dates or text to every page. More ▾ → Watermark puts DRAFT, COPY, CONFIDENTIAL, your own words or a logo across the pages as see-through ink, and stays editable when the file is reopened. More ▾ → Shrink makes a PDF smaller for email: big scans and photos are saved at less detail (four levels), and the file is packed tightly.
 
 More ▾ → Compare shows two versions side by side with the changes in the text highlighted; Export saves or copies pages as PNG/JPG pictures or text.
 
