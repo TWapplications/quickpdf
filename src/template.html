@@ -591,7 +591,10 @@ dialog .row .grow { flex: 1; }
 #dlg-stampnew input[type=text], #dlg-stampnew select { font: inherit; padding: 5px 8px; border: 1px solid #ccd3de; border-radius: 6px; min-width: 0; }
 #sn-main { font-weight: 700 !important; letter-spacing: .04em; text-transform: uppercase; }
 #sn-extra { text-transform: uppercase; }
-#stamp-new-form.lower #sn-main, #stamp-new-form.lower #sn-extra, #dlg-stamp.lower #st-label { text-transform: none; letter-spacing: 0; }
+#sn-main.as-typed, #sn-extra.as-typed, #dlg-stamp.lower #st-label { text-transform: none; letter-spacing: 0; }
+#dlg-stampnew .sn-textrow { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#dlg-stampnew .sn-textrow input[type=text] { flex: 1; }
+#dlg-stampnew .sn-capsbox { flex: none; gap: 5px; font-size: 12.5px; color: #555; }
 #dlg-stampnew input::placeholder { text-transform: none; font-weight: 400; letter-spacing: 0; }
 #dlg-stampnew label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 #dlg-stampnew .sn-checks { display: flex; flex-direction: column; gap: 5px; }
@@ -942,7 +945,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <h2 id="sn-title">New stamp</h2>
     <div class="sn-body"><div class="sn-opts">
     <div class="sn-grid sn-main-grid">
-      <span>Wording</span><input type="text" id="sn-main" maxlength="30" autocomplete="off" spellcheck="false" placeholder="e.g. RECEIVED">
+      <span>Wording</span><div class="sn-textrow"><input type="text" id="sn-main" maxlength="30" autocomplete="off" spellcheck="false" placeholder="e.g. RECEIVED"><label class="sn-capsbox" title="Untick to keep the letters exactly as you type them, e.g. Approved by"><input type="checkbox" id="sn-caps"> Capitals</label></div>
       <span>Colour</span><div id="sn-colors"></div>
       <span>Border</span><div class="sn-border"><label><input type="radio" name="sn-border" value="single"> Bold</label><label><input type="radio" name="sn-border" value="thin"> Thin</label><label><input type="radio" name="sn-border" value="double"> Double</label><label><input type="radio" name="sn-border" value="none"> None</label>
         <select id="sn-corners" title="Corners"><option value="round">Round</option><option value="square">Square</option></select></div>
@@ -951,7 +954,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <div class="sn-grid">
       <span>Date line</span><select id="sn-date"></select>
       <span></span><div id="sn-date-opts" class="sn-inline"><label><input type="checkbox" id="sn-bigdate"> Big date</label><span class="lbl">Date colour</span><div id="sn-dcolors"></div></div>
-      <span>Extra line</span><input type="text" id="sn-extra" maxlength="40" autocomplete="off" spellcheck="false" placeholder="optional, e.g. ACCOUNTS PAYABLE">
+      <span>Extra line</span><div class="sn-textrow"><input type="text" id="sn-extra" maxlength="40" autocomplete="off" spellcheck="false" placeholder="optional, e.g. ACCOUNTS PAYABLE"><label class="sn-capsbox" title="Untick to keep the letters exactly as you type them, e.g. Accounts payable"><input type="checkbox" id="sn-extracaps"> Capitals</label></div>
     </div></details>
     <details class="sn-fold" id="sn-f-sig"><summary>Signature line<span class="sum" id="sn-sum-sig"></span></summary>
     <div class="sn-grid">
@@ -966,7 +969,6 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <div class="sn-grid">
       <span>Font</span><div class="sn-inline"><select id="sn-font"><option value="sans">Plain (Helvetica)</option><option value="narrow">Narrow (Oswald)</option><option value="serif">Classic (Times)</option><option value="mono">Typewriter (Courier)</option></select>
         <select id="sn-letters"><option value="solid">Solid letters</option><option value="outline">Outline (hollow)</option></select></div>
-      <span>Capitals</span><div class="sn-inline"><label title="Untick to keep the letters exactly as you type them, e.g. Approved by"><input type="checkbox" id="sn-caps"> All capitals</label></div>
       <span>Letter spacing</span><div class="sn-inline"><input type="range" id="sn-spacing" min="0" max="60" step="2"><span id="sn-spacing-val" class="lbl"></span></div>
       <span>Ink</span><div class="sn-inline"><input type="range" id="sn-ink" min="40" max="100" step="5"><span id="sn-ink-val" class="lbl"></span></div>
       <span>Angle</span><div class="sn-inline"><input type="range" id="sn-rot" min="-180" max="180" step="1" list="sn-rot-ticks" title="Left of centre turns it anticlockwise, right turns it clockwise. All the way = upside down">
