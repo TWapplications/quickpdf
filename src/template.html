@@ -1229,9 +1229,10 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of pdFU is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
-{{RESOURCES}}
 <script>
 {{APP_JS}}
 </script>
+<!-- the libraries come after the app, so the window and start card show while the browser is still reading them -->
+{{RESOURCES}}
 </body>
 </html>

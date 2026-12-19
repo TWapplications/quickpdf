@@ -156,8 +156,11 @@ const viewer = $('#viewer'), pagesEl = $('#pages');
 
 /* ============================== embedded resources ============================== */
 const resCache = new Map();
+const pageRead = document.readyState === 'loading'          // the libraries sit below the app in the page
+  ? new Promise((ok) => document.addEventListener('DOMContentLoaded', ok, { once: true })) : Promise.resolve();
 async function resource(name) {
   if (resCache.has(name)) return resCache.get(name);
+  await pageRead;
   const el = document.querySelector(`script[data-res="${name}"]`);
   if (!el) throw new Error('Missing embedded resource ' + name);
   const bin = atob(el.textContent.trim());
@@ -597,6 +600,7 @@ async function openFile(file, handle = null) {
   const token = ++S.docToken;
   busy(true, 'Opening…');
   try {
+    await libsReady;                             // a file opened in the first moment waits for the PDF engine
     let bytes = new Uint8Array(await file.arrayBuffer()), lock = null;
     const unlock = async () => {                 // password or limits: work on a plain copy, protected again when saved
       const u = await unlockPdf(bytes, file.name);
@@ -1369,7 +1373,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-ocr', '#b-more'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
@@ -4309,6 +4313,7 @@ const picName = (name) => name.replace(IMG_RE, '') + '.pdf';
 async function picturesToPdfs(entries) {
   const pics = entries.filter((e) => isImageName(e.name, e.file?.type));
   if (!pics.length) return entries;
+  await libsReady;                               // makes the PDFs with pdf-lib
   let together = false;
   if (pics.length > 1) {
     const d = $('#dlg-pics');
@@ -8912,12 +8917,13 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   libsReady = loadLibraries();
   libsReady.catch(() => {});
   listenForLaunchFiles();
+  // The start card shows straight away, while the PDF engine loads. In the installed app a file may be on its
+  // way from Windows: give it a moment, so the card doesn't flash before that file.
+  const app = window.matchMedia?.('(display-mode: standalone)').matches;
+  if (app) setTimeout(showSplash, 150); else showSplash();
   try {
     await libsReady;
     status('Ready. Open a PDF (Ctrl+O) or drag one onto the window.');
-    // In the installed app a file may still be on its way from Windows: give it a moment before the start card.
-    const app = window.matchMedia?.('(display-mode: standalone)').matches;
-    setTimeout(showSplash, app ? 250 : 0);
     setupInstalledApp();
     setTimeout(offerRecovery, 400);
   } catch (e) {

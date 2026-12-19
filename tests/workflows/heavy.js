@@ -1,7 +1,7 @@
 // A heavy drawing (6 A1 sheets, 40,000 lines and 1,500 labels each): open, draw, move around, mark up, find, save.
 const { chromium } = require('playwright');
 const { execFileSync } = require('child_process');
-const C = process.env.QP_OUT || __dirname + '/out/';
+const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/', C = process.env.QP_OUT || __dirname + '/out/';
 (async () => {
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 1920, height: 1080 }, acceptDownloads: true });

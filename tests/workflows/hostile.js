@@ -1,6 +1,7 @@
 // Hostile and broken PDFs: none of them may freeze pdFU, harm another open document, reach the network,
 // open windows, or flood the person with pop-ups or print dialogs.
 const { chromium } = require('playwright');
+const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/', H = (process.env.QP_OUT || __dirname + '/out/') + 'hostile/';
 const only = process.argv[2];
 const FILES = [
@@ -27,7 +28,7 @@ const withTimeout = (pr, ms) => Promise.race([pr, new Promise((ok) => setTimeout
     console.log(`== ${file}: ${what}`);
     const ctx = await b.newContext({ viewport: { width: 1366, height: 900 } });
     const net = [], popups = [];
-    await ctx.route('**/*', (r) => { const u = r.request().url(); if (/^(https?:\/\/127\.0\.0\.1:8125|blob:|data:)/.test(u)) r.continue(); else { net.push(u); r.abort(); } });
+    await ctx.route('**/*', (r) => { const u = r.request().url(); if (u.startsWith(BASE) || /^(blob:|data:)/.test(u)) r.continue(); else { net.push(u); r.abort(); } });
     ctx.on('page', (pg) => popups.push(pg.url()));
     await ctx.addInitScript(() => {
       window.__prints = 0;
@@ -37,7 +38,7 @@ const withTimeout = (pr, ms) => Promise.race([pr, new Promise((ok) => setTimeout
     // window A: the innocent document, with unsaved work
     const A = await ctx.newPage();
     A.on('dialog', (d) => d.accept().catch(() => {}));
-    await A.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await A.waitForFunction(() => window.QuickPDF);
+    await A.goto(BASE + '/'); await A.waitForFunction(() => window.QuickPDF);
     await A.setInputFiles('#file-input', SP + 'five.pdf'); await A.waitForTimeout(1200);
     await A.evaluate(() => { QuickPDF.S.items.push({ id: 777, page: 0, kind: 'rect', x: 100, y: 100, w: 80, h: 40, color: '#e53935', width: 2 }); QuickPDF.changed(); });
     // window B: the hostile file
@@ -47,7 +48,7 @@ const withTimeout = (pr, ms) => Promise.race([pr, new Promise((ok) => setTimeout
     p.on('dialog', (d) => { dialogs.push(d.type() + ': ' + d.message().slice(0, 60)); d.dismiss().catch(() => {}); });
     p.on('pageerror', (e) => errs.push(String(e).slice(0, 150)));
     p.on('crash', () => errs.push('PAGE CRASHED'));
-    await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
+    await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
     const t0 = Date.now();
     await withTimeout(p.setInputFiles('#file-input', H + file), 15000);
     await p.waitForTimeout(6000);
