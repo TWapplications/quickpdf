@@ -1369,7 +1369,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf', '#b-ocr', '#b-shrink'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf', '#b-ocr', '#b-shrink', '#b-more'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
@@ -4255,6 +4255,7 @@ window.addEventListener('beforeunload', (e) => { if (S.dirty && !S.restarting) {
 
 /* ============================== keyboard ============================== */
 window.addEventListener('keydown', (e) => {
+  if (CMP.on) { if (!document.querySelector('dialog[open]')) compareKey(e); return; }
   if (ORG.on) { organizerKey(e); return; }
   if (e.key === 'F3' && S.pdf && !document.querySelector('dialog[open]')) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); return; }
   const tag = e.target.tagName;
@@ -5282,6 +5283,447 @@ async function runShrink(d, lvl) {
   }
 }
 
+/* ============================== Export: pages as pictures, or the text ============================== */
+// Pictures are drawn from the file as it would be saved (markups, header & footer and form answers in),
+// the same way Print draws them. Several pictures go into a folder you pick, or one ZIP file. Text comes
+// from the PDF's own text (or the OCR text), line by line, for pasting into an email or document.
+const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function zipFiles(files) {                       // [{ name, bytes }] -> a ZIP (stored: pictures don't compress further)
+  const enc = new TextEncoder(), parts = [], dir = [];
+  let off = 0;
+  const now = new Date(), dt = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)), dd = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate());
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.bytes), n = f.bytes.length;
+    const h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dt, 2], [12, dd, 2], [14, crc, 4], [18, n, 4], [22, n, 4], [26, name.length, 2], [28, 0, 2]]
+      .forEach(([o, v, s]) => (s === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dt, 2], [14, dd, 2], [16, crc, 4], [20, n, 4], [24, n, 4], [28, name.length, 2],
+     [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, s]) => (s === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true)));
+    parts.push(new Uint8Array(h.buffer), name, f.bytes); dir.push(new Uint8Array(c.buffer), name);
+    off += 30 + name.length + n;
+  }
+  const size = dir.reduce((s, p) => s + p.length, 0), e = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4]].forEach(([o, v, s]) => (s === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true)));
+  return new Blob([...parts, ...dir, new Uint8Array(e.buffer)], { type: 'application/zip' });
+}
+async function saveBlob(blob, name, desc, mime, ext) {   // Save dialog where Edge has one, else Downloads; false if cancelled
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: desc, accept: { [mime]: [ext] } }] });
+      const w = await h.createWritable(); await w.write(blob); await w.close();
+      return h.name;
+    } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return name + ' (to your Downloads folder)';
+}
+async function pageText(pdf, i) {              // one page's text, a line per line
+  const tc = await (await pdf.getPage(i + 1)).getTextContent();
+  let s = '';
+  for (const it of tc.items) { if (typeof it.str !== 'string') continue; s += it.str; if (it.hasEOL) s += '\n'; }
+  return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+const baseName = () => (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
+function openExport() {
+  if (!S.pdf) return;
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then export.`, 6000); return; }
+  const d = $('#dlg-export'), n = S.pages.length, cur = currentPage();
+  $('#ex-this-lbl').textContent = `This page (page ${cur + 1})`;
+  $('#ex-all-lbl').textContent = n === 1 ? 'The page' : `All ${n} pages`;
+  d.querySelector('input[name="ex-pages"][value="this"]').checked = true;
+  $('#ex-list').value = ''; $('#ex-err').textContent = '';
+  const which = () => d.querySelector('input[name="ex-kind"]:checked').value;
+  const pages = () => {
+    const w = d.querySelector('input[name="ex-pages"]:checked').value;
+    if (w === 'this') return [cur];
+    if (w === 'all') return S.pages.map((p, i) => i);
+    const r = parsePages($('#ex-list').value, n);
+    return r instanceof Set ? [...r].sort((a, b) => a - b) : r;
+  };
+  const refresh = () => {
+    const pics = which() !== 'text', list = pages();
+    $('#ex-pic-opts').style.display = pics ? '' : 'none';
+    $('#ex-copy').disabled = pics && (!Array.isArray(list) || list.length !== 1);
+    $('#ex-copy').title = $('#ex-copy').disabled ? 'Copy works with one page at a time' : pics ? 'Copy the picture, to paste into an email or document (Ctrl+V)' : 'Copy the text, to paste anywhere (Ctrl+V)';
+    $('#ex-err').textContent = '';
+  };
+  d.oninput = (e) => { if (e.target.id === 'ex-list') d.querySelector('input[name="ex-pages"][value="list"]').checked = true; refresh(); };
+  refresh();
+  const go = async (copy) => {
+    const list = pages();
+    if (!Array.isArray(list)) { $('#ex-err').textContent = list || 'Type the pages, e.g. 1-3, 5'; return; }
+    if (!list.length) { $('#ex-err').textContent = 'Type the pages, e.g. 1-3, 5'; return; }
+    const kind = which(), opts = { dpi: +$('#ex-dpi').value, marks: $('#ex-marks').checked };
+    d.close();
+    if (S.lock?.perms && !S.lock.owner && !S.lock.perms.extract && !(await askOwner('copying its text and pictures'))) return;
+    if (kind === 'text') exportText(list, copy); else exportPictures(list, kind, opts, copy);
+  };
+  $('#ex-save').onclick = () => go(false);
+  $('#ex-copy').onclick = () => go(true);
+  $('#ex-cancel').onclick = () => d.close();
+  d.showModal();
+}
+async function exportText(list, copy) {
+  busy(true, 'Getting the text…');
+  let txt = '';
+  try {
+    const parts = [];
+    for (const i of list) { const t = await pageText(S.pdf, i); parts.push(list.length > 1 ? `--- Page ${i + 1} ---\n${t}` : t); }
+    txt = parts.join('\n\n');
+  } catch (e) { busy(false); alert('Could not get the text:\n' + e.message); return; }
+  busy(false);
+  if (!txt.replace(/---.*---/g, '').trim()) { toast('No text on ' + (list.length > 1 ? 'these pages' : 'this page'), 'It looks like a scan: OCR (top bar) reads its words first', 5500, true); return; }
+  if (copy) {
+    try { await navigator.clipboard.writeText(txt); toast('📋 Text copied', `${txt.length.toLocaleString()} characters · paste with Ctrl+V`, 3500); }
+    catch (e) { alert('Could not copy:\n' + e.message); }
+    return;
+  }
+  const name = `${baseName()}${list.length === 1 ? ` - page ${list[0] + 1}` : ''}.txt`;
+  const where = await saveBlob(new Blob(['\ufeff' + txt.replace(/\n/g, '\r\n')], { type: 'text/plain' }), name, 'Text', 'text/plain', '.txt');
+  if (where) toast('✓ Text saved', where, 4000);
+}
+async function exportPictures(list, kind, { dpi, marks }, copy) {
+  const jpg = kind === 'jpg', mime = jpg ? 'image/jpeg' : 'image/png', ext = jpg ? '.jpg' : '.png';
+  let pdf = null, own = false;
+  const shots = [];
+  busy(true, 'Preparing…');
+  try {
+    if (marks && (S.items.some((it) => it.kind !== 'note') || S.hf)) { pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; own = true; }
+    else pdf = S.pdf;
+    for (const [k, i] of list.entries()) {
+      busy(true, list.length > 1 ? `Drawing page ${i + 1} (${k + 1} of ${list.length})…` : 'Drawing the page…');
+      const page = await pdf.getPage(i + 1), one = page.getViewport({ scale: 1 });
+      const scale = Math.min(dpi / 72, Math.sqrt(40e6 / (one.width * one.height)));     // very big pages: kept under 40 million dots
+      const vp = page.getViewport({ scale });
+      const c = document.createElement('canvas');
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      const g = c.getContext('2d', { alpha: false });
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: g, viewport: vp, intent: 'print', annotationMode: S.pdfjs.AnnotationMode.ENABLE_STORAGE }).promise;
+      const blob = copy ? await new Promise((ok) => c.toBlob(ok, 'image/png')) : await new Promise((ok) => c.toBlob(ok, mime, 0.9));
+      shots.push({ name: `${baseName()} - page ${String(i + 1).padStart(String(S.pages.length).length, '0')}${ext}`, blob });
+      c.width = c.height = 0;
+    }
+  } catch (e) {
+    busy(false); console.error(e);
+    alert('Could not make the pictures:\n' + e.message);
+    return;
+  } finally { if (own && pdf) closeDoc(pdf); }
+  busy(false);
+  if (copy) {
+    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': shots[0].blob })]); toast('📋 Picture copied', 'paste it into an email or document with Ctrl+V', 3500); }
+    catch (e) { alert('Could not copy the picture:\n' + e.message); }
+    return;
+  }
+  if (shots.length === 1) {
+    const where = await saveBlob(shots[0].blob, shots[0].name, jpg ? 'JPG picture' : 'PNG picture', mime, ext);
+    if (where) toast('✓ Picture saved', where, 4000);
+    return;
+  }
+  if (window.showDirectoryPicker) {               // several: into a folder of your choice
+    let dir = null;
+    try { dir = await window.showDirectoryPicker({ id: 'quickpdf-export', mode: 'readwrite' }); }
+    catch (e) { if (e.name === 'AbortError') return; }
+    if (dir) {
+      try {
+        for (const s of shots) { const h = await dir.getFileHandle(s.name, { create: true }), w = await h.createWritable(); await w.write(s.blob); await w.close(); }
+        toast(`✓ ${shots.length} pictures saved`, `in the folder ${dir.name}`, 4500);
+        return;
+      } catch (e) { console.warn(e); }
+    }
+  }
+  const zip = zipFiles(await Promise.all(shots.map(async (s) => ({ name: s.name, bytes: new Uint8Array(await s.blob.arrayBuffer()) }))));
+  const where = await saveBlob(zip, `${baseName()} - pages.zip`, 'ZIP file', 'application/zip', '.zip');
+  if (where) toast(`✓ ${shots.length} pictures saved`, where, 4500);
+}
+
+/* ============================== Compare two versions ============================== */
+// The words of both files are lined up (the same way programs compare text: the longest run of words they
+// share), and what is left over is a change: red where it is only in this file, green where it is only in
+// the other. The two files sit side by side, scrolling together, with a list of the changes to step through.
+const CMP = { on: false, pdfA: null, pdfB: null, nameA: '', nameB: '', A: [], B: [], changes: [], cur: -1, obs: null, sync: true, lock: false };
+const cmpCharW = (() => {                       // letters' widths relative to each other (an i is narrower than an M)
+  let g = null; const cache = new Map();
+  return (ch) => {
+    if (!cache.has(ch)) { g ||= Object.assign(document.createElement('canvas').getContext('2d'), { font: '100px Helvetica, Arial, sans-serif' }); cache.set(ch, g.measureText(ch).width || 50); }
+    return cache.get(ch);
+  };
+})();
+async function docWords(pdf, progress) {        // every word: { t, page, box: [x0, y0, x1, y1] in PDF units }
+  const words = [];
+  for (let p = 0; p < pdf.numPages; p++) {
+    progress?.(p, pdf.numPages);
+    const tc = await (await pdf.getPage(p + 1)).getTextContent();
+    let cur = null;
+    const end = () => { if (cur) words.push(cur); cur = null; };
+    for (const it of tc.items) {
+      if (typeof it.str !== 'string' || !it.str) { if (it.hasEOL) end(); continue; }
+      const [a, b, c, d, e, f] = it.transform, n = it.str.length;
+      const sx = Math.hypot(a, b) || 1, h = Math.hypot(c, d) || it.height || 10;
+      const ux = a / sx, uy = b / sx, vx = c / h, vy = d / h;
+      const cw = [...it.str].map(cmpCharW), total = cw.reduce((t, v) => t + v, 0) || 1;
+      let run = 0;
+      for (let k = 0; k < n; k++) {
+        const ch = it.str[k], x0 = it.width * run / total;
+        run += cw[k] ?? 0;
+        const x1 = it.width * run / total;
+        if (/\s/.test(ch)) { end(); continue; }
+        const pts = [[x0, -0.22 * h], [x1, -0.22 * h], [x0, 0.88 * h], [x1, 0.88 * h]].map(([x, y]) => [e + ux * x + vx * y, f + uy * x + vy * y]);
+        const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+        const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+        const sx0 = e + ux * x0, sy0 = f + uy * x0;
+        if (cur && Math.hypot(sx0 - cur.ex, sy0 - cur.ey) > 0.3 * h) end();   // a gap with no space in the text: a new word
+        if (!cur) cur = { t: '', page: p, box };
+        else cur.box = [Math.min(cur.box[0], box[0]), Math.min(cur.box[1], box[1]), Math.max(cur.box[2], box[2]), Math.max(cur.box[3], box[3])];
+        cur.t += ch; cur.ex = e + ux * x1; cur.ey = f + uy * x1;
+      }
+      if (it.hasEOL) end();
+    }
+    end();
+  }
+  return words;
+}
+// Myers' difference: the shortest list of words to take out and put in. null when the files are too different.
+function diffWords(A, B, maxD = 3000) {
+  let pre = 0;
+  while (pre < A.length && pre < B.length && A[pre] === B[pre]) pre++;
+  let suf = 0;
+  while (suf < A.length - pre && suf < B.length - pre && A[A.length - 1 - suf] === B[B.length - 1 - suf]) suf++;
+  const a = A.slice(pre, A.length - suf), b = B.slice(pre, B.length - suf), n = a.length, m = b.length, MAX = n + m;
+  const ops = [];                                  // from the end backwards: 'e' same, 'd' only in A, 'i' only in B
+  if (n || m) {
+    const V = new Int32Array(2 * MAX + 3), trace = [];
+    let D = -1;
+    outer: for (let d = 0; d <= Math.min(MAX, maxD); d++) {
+      trace.push(V.slice(MAX + 1 - d, MAX + 1 + d + 1));
+      for (let k = -d; k <= d; k += 2) {
+        let x = k === -d || (k !== d && V[MAX + 1 + k - 1] < V[MAX + 1 + k + 1]) ? V[MAX + 1 + k + 1] : V[MAX + 1 + k - 1] + 1, y = x - k;
+        while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+        V[MAX + 1 + k] = x;
+        if (x >= n && y >= m) { D = d; break outer; }
+      }
+    }
+    if (D < 0) return null;
+    let x = n, y = m;
+    for (let d = D; d > 0; d--) {
+      const vp = trace[d], get = (k) => vp[k + d], k = x - y;
+      const pk = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1, px = get(pk), py = px - pk;
+      while (x > px + (pk === k - 1 ? 1 : 0) && y > py + (pk === k + 1 ? 1 : 0)) { ops.push('e'); x--; y--; }
+      if (pk === k + 1) { ops.push('i'); y--; } else { ops.push('d'); x--; }
+    }
+    while (x > 0 && y > 0) { ops.push('e'); x--; y--; }
+  }
+  const script = [...Array(pre).fill('e'), ...ops.reverse(), ...Array(suf).fill('e')];
+  const hunks = [];                                // { a: [indexes], b: [indexes], atA, atB }: where each change sits
+  let i = 0, j = 0, h = null;
+  for (const op of script) {
+    if (op === 'e') { if (h) hunks.push(h); h = null; i++; j++; continue; }
+    h ||= { a: [], b: [], atA: i, atB: j };
+    if (op === 'd') h.a.push(i++); else h.b.push(j++);
+  }
+  if (h) hunks.push(h);
+  return hunks;
+}
+function openCompare() {
+  if (!S.pdf) return;
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then compare.`, 6000); return; }
+  const others = (S.list || []).map((e, i) => [e, i]).filter(([, i]) => i !== S.listIdx);
+  if (!others.length) { cmpPickFile(); return; }
+  const d = $('#dlg-cmp');
+  $('#cmp-files').innerHTML = others.map(([e, i]) => `<button data-i="${i}">📄 ${esc(e.name)}</button>`).join('');
+  $('#cmp-files').onclick = async (ev) => {
+    const b = ev.target.closest('[data-i]');
+    if (!b) return;
+    d.close();
+    const e = S.list[+b.dataset.i];
+    try { startCompare(e.handle ? await e.handle.getFile() : e.file); } catch (err) { alert('Could not read ' + e.name + ':\n' + err.message); }
+  };
+  $('#cmp-pick').onclick = () => { d.close(); cmpPickFile(); };
+  $('#cmp-cancel').onclick = () => d.close();
+  d.showModal();
+}
+async function cmpPickFile() {
+  if (window.showOpenFilePicker) {
+    try { const [h] = await window.showOpenFilePicker({ id: 'quickpdf-compare', types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] }); startCompare(await h.getFile()); }
+    catch (e) { if (e.name !== 'AbortError') console.warn(e); }
+    return;
+  }
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'application/pdf,.pdf';
+  inp.onchange = () => inp.files[0] && startCompare(inp.files[0]);
+  inp.click();
+}
+async function startCompare(file) {
+  busy(true, 'Opening ' + file.name + '…');
+  let pdfB = null;
+  try {
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    if (looksEncrypted(bytes)) { const u = await unlockPdf(bytes, file.name); busy(true, 'Opening…'); if (!u) return; bytes = u.bytes; }
+    pdfB = await S.pdfjs.getDocument(docParams(bytes)).promise;
+    const A = await docWords(S.pdf, (p, n) => busy(true, `Reading this file… page ${p + 1} of ${n}`));
+    const B = await docWords(pdfB, (p, n) => busy(true, `Reading ${file.name}… page ${p + 1} of ${n}`));
+    busy(false);
+    const scan = A.length < 5 ? (S.fileName || 'This file') : B.length < 5 ? file.name : '';
+    if (scan) { closeDoc(pdfB); alert(`${scan} has no text to compare: it looks like a scan.\n\nOpen it and use OCR (top bar) to read its words, save it, then compare again.`); return; }
+    busy(true, 'Comparing…'); await sleep(0);
+    const hunks = diffWords(A.map((w) => w.t), B.map((w) => w.t));
+    busy(false);
+    Object.assign(CMP, { pdfA: S.pdf, pdfB, nameA: S.fileName || 'This file', nameB: file.name, A, B, cur: -1, changes: hunks || [], tooMany: !hunks });
+    showCompare();
+  } catch (e) {
+    busy(false); if (pdfB) closeDoc(pdfB); console.error(e);
+    alert('Could not compare:\n' + (e?.name === 'PasswordException' ? 'it is password protected' : e.message));
+  } finally { busy(false); }
+}
+const cmpSnip = (words, idx) => { const t = idx.map((i) => words[i].t).join(' '); return t.length > 70 ? t.slice(0, 67) + '…' : t; };
+function mergeBoxes(words, idx) {                // a box per run of words on one line (and page)
+  const out = [];
+  for (const i of idx) {
+    const w = words[i], last = out.at(-1), bh = w.box[3] - w.box[1];
+    if (last && last.page === w.page && Math.abs(last.box[1] - w.box[1]) < bh * 0.5 && w.box[0] - last.box[2] < bh * 1.5 && w.box[0] >= last.box[0] - 1) {
+      last.box = [Math.min(last.box[0], w.box[0]), Math.min(last.box[1], w.box[1]), Math.max(last.box[2], w.box[2]), Math.max(last.box[3], w.box[3])];
+    } else out.push({ page: w.page, box: [...w.box] });
+  }
+  return out;
+}
+function caretAt(words, at, other) {           // where a word is missing on this side: a thin mark after the word before
+  const w = words[at - 1] || words[at];
+  if (!w) return null;
+  const h = w.box[3] - w.box[1], x = words[at - 1] ? w.box[2] + h * 0.1 : w.box[0] - h * 0.25;
+  return { page: w.page, box: [x, w.box[1], x + Math.max(1.5, h * 0.12), w.box[3]], caret: true };
+}
+async function showCompare() {
+  CMP.on = true;
+  document.body.classList.add('comparing');
+  const el = $('#cmp');
+  el.classList.add('on');
+  $('#cmp-name-a').textContent = CMP.nameA; $('#cmp-name-b').textContent = CMP.nameB;
+  $('#cmp-name-a').title = CMP.nameA; $('#cmp-name-b').title = CMP.nameB;
+  $('#cmp-sync').checked = CMP.sync;
+  CMP.marks = CMP.changes.map((h, n) => ({
+    n, a: h.a.length ? mergeBoxes(CMP.A, h.a) : [caretAt(CMP.A, h.atA)].filter(Boolean),
+    b: h.b.length ? mergeBoxes(CMP.B, h.b) : [caretAt(CMP.B, h.atB)].filter(Boolean),
+  }));
+  const n = CMP.changes.length;
+  $('#cmp-count').textContent = CMP.tooMany ? 'Too different to compare word by word' : n ? `${n} change${n === 1 ? '' : 's'}` : 'No differences in the text';
+  $('#cmp-list').innerHTML = CMP.tooMany ? '<p class="cmp-none">These files share too little text to line up: they look like different documents.</p>'
+    : !n ? '<p class="cmp-none">✓ The text is the same in both files.<br><span>Pictures, drawings, signatures and layout aren\'t compared.</span></p>'
+    : CMP.changes.map((h, i) => {
+      const pa = CMP.marks[i].a[0]?.page, pb = CMP.marks[i].b[0]?.page;
+      const kind = h.a.length && h.b.length ? 'Changed' : h.a.length ? 'Removed' : 'Added';
+      const where = pa === pb || pb === undefined ? `p.${(pa ?? pb) + 1}` : pa === undefined ? `p.${pb + 1}` : `p.${pa + 1} / ${pb + 1}`;
+      const body = kind === 'Changed' ? `<s>${esc(cmpSnip(CMP.A, h.a))}</s> → <ins>${esc(cmpSnip(CMP.B, h.b))}</ins>`
+        : kind === 'Removed' ? `<s>${esc(cmpSnip(CMP.A, h.a))}</s>` : `<ins>${esc(cmpSnip(CMP.B, h.b))}</ins>`;
+      return `<button class="cmp-item" data-n="${i}"><span class="cmp-k ${kind.toLowerCase()}">${kind}</span><span class="cmp-p">${where}</span><span class="cmp-t">${body}</span></button>`;
+    }).join('');
+  await Promise.all([cmpBuildCol($('#cmp-a'), CMP.pdfA, 'a'), cmpBuildCol($('#cmp-b'), CMP.pdfB, 'b')]);
+  if (n && !CMP.tooMany) cmpSelect(0);
+}
+async function cmpBuildCol(col, pdf, side) {
+  col.innerHTML = '';
+  const pages = [];
+  for (let p = 0; p < pdf.numPages; p++) {
+    const page = await pdf.getPage(p + 1), vp = page.getViewport({ scale: 1 });
+    const div = document.createElement('div');
+    div.className = 'cmp-page'; div.dataset.p = p; div.style.aspectRatio = `${vp.width} / ${vp.height}`;
+    let marks = '';
+    for (const m of CMP.marks) for (const r of m[side]) {
+      if (r.page !== p) continue;
+      const [x0, y0] = vp.convertToViewportPoint(r.box[0], r.box[1]), [x1, y1] = vp.convertToViewportPoint(r.box[2], r.box[3]), l = Math.min(x0, x1), t = Math.min(y0, y1);
+      marks += `<i class="cmp-m ${side}${r.caret ? ' caret' : ''}" data-n="${m.n}" style="left:${(100 * l / vp.width).toFixed(3)}%;top:${(100 * t / vp.height).toFixed(3)}%;` +
+               `width:${(100 * Math.abs(x1 - x0) / vp.width).toFixed(3)}%;height:${(100 * Math.abs(y1 - y0) / vp.height).toFixed(3)}%"></i>`;
+    }
+    div.innerHTML = `<canvas></canvas>${marks}<span class="cmp-pn">${p + 1}</span>`;
+    col.appendChild(div);
+    pages.push(div);
+  }
+  CMP.obs ||= new IntersectionObserver((ents) => { for (const e of ents) if (e.isIntersecting) cmpDraw(e.target); }, { rootMargin: '600px 0px' });
+  pages.forEach((d) => CMP.obs.observe(d));
+}
+async function cmpDraw(div) {
+  if (div.dataset.drawn) return;
+  div.dataset.drawn = '1';
+  const pdf = div.parentElement.id === 'cmp-a' ? CMP.pdfA : CMP.pdfB;
+  try {
+    const page = await pdf.getPage(+div.dataset.p + 1), one = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: Math.min(4, div.clientWidth * (window.devicePixelRatio || 1) / one.width) });
+    const c = div.querySelector('canvas');
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    await page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp, annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
+  } catch (e) { if (CMP.on) console.warn(e); }
+}
+function cmpSelect(n, scroll = true) {
+  if (!CMP.changes.length) return;
+  CMP.cur = (n + CMP.changes.length) % CMP.changes.length;
+  document.querySelectorAll('#cmp .cmp-m.cur, #cmp .cmp-item.cur').forEach((e) => e.classList.remove('cur'));
+  document.querySelectorAll(`#cmp [data-n="${CMP.cur}"]`).forEach((e) => e.classList.add('cur'));
+  $(`#cmp-list [data-n="${CMP.cur}"]`)?.scrollIntoView({ block: 'nearest' });
+  $('#cmp-count').textContent = `${CMP.cur + 1} of ${CMP.changes.length} change${CMP.changes.length === 1 ? '' : 's'}`;
+  if (!scroll) return;
+  CMP.lock = true;                                 // both sides go to the change, not to each other
+  for (const side of ['a', 'b']) {
+    const m = $(`#cmp-${side} .cmp-m[data-n="${CMP.cur}"]`), col = $(`#cmp-${side}`);
+    if (!m) continue;
+    const r = m.getBoundingClientRect(), cr = col.getBoundingClientRect();
+    col.scrollTop += r.top - cr.top - col.clientHeight * 0.35;
+  }
+  setTimeout(() => { CMP.lock = false; }, 120);
+}
+function cmpScrolled(from) {                    // scrolling one side moves the other to the same page and spot
+  if (!CMP.sync || CMP.lock) return;
+  const to = from.id === 'cmp-a' ? $('#cmp-b') : $('#cmp-a');
+  const fp = [...from.children], tp = [...to.children];
+  const top = from.scrollTop, cur = fp.findLast((d) => d.offsetTop <= top + 1) || fp[0];
+  if (!cur) return;
+  const frac = (top - cur.offsetTop) / Math.max(1, cur.offsetHeight), target = tp[Math.min(+cur.dataset.p, tp.length - 1)];
+  if (!target) return;
+  CMP.lock = true;
+  to.scrollTop = target.offsetTop + frac * target.offsetHeight;
+  requestAnimationFrame(() => { CMP.lock = false; });
+}
+function closeCompare() {
+  if (!CMP.on) return;
+  CMP.on = false;
+  CMP.obs?.disconnect(); CMP.obs = null;
+  $('#cmp').classList.remove('on'); document.body.classList.remove('comparing');
+  $('#cmp-a').innerHTML = $('#cmp-b').innerHTML = $('#cmp-list').innerHTML = '';
+  if (CMP.pdfB) closeDoc(CMP.pdfB);
+  Object.assign(CMP, { pdfA: null, pdfB: null, A: [], B: [], changes: [], marks: [] });
+}
+function compareKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); closeCompare(); }
+  else if (e.key === 'F3' || (e.key === 'Enter' && !e.target.closest('input'))) { e.preventDefault(); cmpSelect(CMP.cur + (e.shiftKey ? -1 : 1)); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target.closest('#cmp-list')) { e.preventDefault(); cmpSelect(CMP.cur + (e.key === 'ArrowDown' ? 1 : -1)); }
+}
+function wireCompare() {
+  $('#cmp-close').onclick = closeCompare;
+  $('#cmp-prev').onclick = () => cmpSelect(CMP.cur - 1);
+  $('#cmp-next').onclick = () => cmpSelect(CMP.cur + 1);
+  $('#cmp-sync').onchange = (e) => { CMP.sync = e.target.checked; };
+  $('#cmp-list').onclick = (e) => { const b = e.target.closest('[data-n]'); if (b) cmpSelect(+b.dataset.n); };
+  for (const id of ['#cmp-a', '#cmp-b']) {
+    $(id).addEventListener('scroll', (e) => cmpScrolled(e.target), { passive: true });
+    $(id).addEventListener('click', (e) => { const m = e.target.closest('.cmp-m'); if (m) cmpSelect(+m.dataset.n); });
+  }
+}
+/* ---------- the More menu ---------- */
+function toggleMoreMenu() {
+  const m = $('#more-menu');
+  if (m.classList.contains('open')) { closeMoreMenu(); return; }
+  const r = $('#b-more').getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 300)) + 'px';
+  m.style.top = r.bottom + 6 + 'px';
+  m.classList.add('open'); $('#b-more').classList.add('menu-open');
+}
+function closeMoreMenu() { $('#more-menu').classList.remove('open'); $('#b-more')?.classList.remove('menu-open'); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#more-menu, #b-more')) closeMoreMenu(); }, true);
+window.addEventListener('blur', closeMoreMenu);
+
 /* ============================== Header & footer ============================== */
 // One set of settings for the whole document (S.hf), drawn on every page it applies to, on screen and
 // when saving. Page numbers are worked out as pages are drawn, so they stay right after pages move.
@@ -5584,6 +6026,9 @@ function wireHeaderFooter() {
   $('#b-hf').onclick = openHeaderFooter;
   $('#b-ocr').onclick = openOcr;
   $('#b-shrink').onclick = openShrink;
+  $('#b-more').onclick = toggleMoreMenu;
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ compare: openCompare, export: openExport })[b.dataset.act](); };
+  wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
   for (const k of HF_SLOTS) $('#hf-' + k).addEventListener('focus', () => (hfFocus = k));

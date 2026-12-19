@@ -8,6 +8,8 @@ Pictures (PNG, JPG, GIF, WebP, BMP) open as PDFs, one page each. OCR reads the w
 
 Shrink makes a PDF smaller for email: big scans and photos are saved at less detail (four levels), and the file is packed tightly.
 
+More ▾ → Compare shows two versions side by side with the changes in the text highlighted; Export saves or copies pages as PNG/JPG pictures or text.
+
 Your PDFs never leave your computer. The page opens and saves files locally and sends nothing anywhere. Signatures are kept in the browser's storage on your PC.
 
 ## Install as an app (Edge)
