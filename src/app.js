@@ -849,11 +849,17 @@ function zoomStep(dir) {
   const next = dir > 0 ? ZOOM_STEPS.find((z) => z > cur) : [...ZOOM_STEPS].reverse().find((z) => z < cur);
   if (next) setZoom(next / 100);
 }
+const FIT_ICONS = [`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><polyline points="9,9.5 6.5,12 9,14.5"/><polyline points="15,9.5 17.5,12 15,14.5"/><line x1="7" y1="12" x2="17" y2="12"/></svg>`, `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M3 7V3h4M21 7V3h-4M3 17v4h4M21 17v4h-4"/></svg>`];      // fit width, fit page (in the zoom menu)
 function buildZoomMenu() {
   const m = $('#zoom-menu');
-  m.innerHTML = `<div class="grid">${ZOOM_STEPS.map((z) => `<button data-z="${z}">${z}%</button>`).join('')}</div>` +
+  m.innerHTML = `<div class="fits"><button data-fit="w" title="Fit width (Ctrl+1)">${FIT_ICONS[0]}Width</button><button data-fit="p" title="Fit page (Ctrl+2)">${FIT_ICONS[1]}Page</button></div>` +
+    `<div class="grid">${ZOOM_STEPS.map((z) => `<button data-z="${z}">${z}%</button>`).join('')}</div>` +
     `<label class="custom">Other size <input id="zoom-custom" type="text" inputmode="numeric" placeholder="e.g. 135"> %</label>`;
-  m.onclick = (e) => { const b = e.target.closest('[data-z]'); if (b) { setZoom(+b.dataset.z / 100); closeZoomMenu(); } };
+  m.onclick = (e) => {
+    const f = e.target.closest('[data-fit]');
+    if (f) { closeZoomMenu(); f.dataset.fit === 'w' ? fitWidth() : fitPage(); return; }
+    const b = e.target.closest('[data-z]'); if (b) { setZoom(+b.dataset.z / 100); closeZoomMenu(); }
+  };
   $('#zoom-custom').onkeydown = (e) => {
     if (e.key === 'Enter') {
       const v = parseFloat(e.target.value);
@@ -1031,14 +1037,16 @@ async function renderDetail(pg, scale, vis) {
 const LOUPE = { on: false, power: 3, D: 240, pg: null, x: 0, y: 0, cx: 0, cy: 0, k: 0, tile: null, busy: false, base: null, dirty: true, raf: 0 };
 const loupeEl = document.createElement('div');
 loupeEl.id = 'loupe';
-loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span>';
+loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span><span class="tip">Scroll to zoom · Esc to close</span>';
+const LOUPE_USED_KEY = 'quickpdf.loupeWheel.v1';           // the hint goes once the wheel has been used in the lens
+try { if (localStorage.getItem(LOUPE_USED_KEY)) loupeEl.classList.add('used'); } catch (e) { /* ignore */ }
 document.body.appendChild(loupeEl);
 function setLoupe(on) {
   LOUPE.on = !!on && !!S.pdf;
   document.body.classList.toggle('loupe-on', LOUPE.on);
   $('#b-loupe')?.classList.toggle('on', LOUPE.on);
   if (!LOUPE.on) { loupeEl.style.display = 'none'; LOUPE.pg = null; LOUPE.tile = null; }
-  else { status('Magnifier: move over the page. Mouse wheel = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
+  else { status('Magnifier: move over the page. Scroll = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
 }
 function loupeAt(e) {
   LOUPE.x = e.clientX; LOUPE.y = e.clientY;
@@ -1068,7 +1076,7 @@ function drawLoupe() {
   LOUPE.cx = ((LOUPE.x - r.left) / r.width) * pg.w; LOUPE.cy = ((LOUPE.y - r.top) / r.height) * pg.h;   // page units under the mouse
   Object.assign(st.style, { width: pg.w * k + 'px', height: pg.h * k + 'px', transform: `translate(${D / 2 - LOUPE.cx * k}px, ${D / 2 - LOUPE.cy * k}px)` });
   Object.assign(loupeEl.style, { display: 'block', left: LOUPE.x - D / 2 + 'px', top: LOUPE.y - D / 2 + 'px' });
-  loupeEl.lastChild.textContent = LOUPE.power + '×';
+  loupeEl.querySelector('.pow').textContent = LOUPE.power + '×';
   const t = LOUPE.tile, m = D / 2 / k;                         // a fresh sharp area once the mouse nears the edge of the last one
   if (!t || LOUPE.cx - m < t.x || LOUPE.cx + m > t.x + t.w || LOUPE.cy - m < t.y || LOUPE.cy + m > t.y + t.h) loupeTile();
 }
@@ -1101,6 +1109,7 @@ viewer.addEventListener('wheel', (e) => {                      // the wheel sets
   if (!LOUPE.on || e.ctrlKey || loupeEl.style.display === 'none') return;
   e.preventDefault();
   LOUPE.power = clamp(LOUPE.power + (e.deltaY < 0 ? 0.5 : -0.5), 2, 6);
+  if (!loupeEl.classList.contains('used')) { loupeEl.classList.add('used'); try { localStorage.setItem(LOUPE_USED_KEY, '1'); } catch (err) { /* ignore */ } }
   drawLoupe();
 }, { passive: false });
 function evictFarPages() {
@@ -1469,7 +1478,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
@@ -8866,7 +8875,6 @@ function buildToolbar() {
   $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
   $('#b-zin').onclick = () => zoomStep(1); $('#b-zout').onclick = () => zoomStep(-1);
   buildZoomMenu();
-  $('#b-fitw').onclick = () => fitWidth(); $('#b-fitp').onclick = fitPage;
   $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
   $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
 }
