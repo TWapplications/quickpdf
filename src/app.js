@@ -3771,7 +3771,20 @@ function scheduleDraft() {
   if (S.dirty && S.pdf) DRAFT.timer = setTimeout(writeDraft, 1200);
   else if (DRAFT.written || DRAFT.busy) dropDraft();     // saved or thrown away: at once, the window may close next
 }
-window.addEventListener('pagehide', () => { if (!S.dirty && (DRAFT.written || DRAFT.busy)) dropDraft(); });
+// Closing with unsaved changes: Edge asks "Leave site?". Clicking Leave takes a person a moment, while a crash or
+// a restart never asks, so a close that comes a moment after the question was answered with Leave: the copy goes
+// (unless Settings says keep it). The note in localStorage is written at once, so it holds even if the window
+// is gone before the copy is deleted.
+const KEEP_ON_LEAVE_KEY = 'quickpdf.keepOnLeave.v1', LEFT_PREFIX = 'quickpdf.left.';
+let leaveAsked = 0;
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { leaveAsked = 0; }, true);   // chose Stay and carried on
+window.addEventListener('pagehide', () => {
+  const since = Date.now() - leaveAsked;
+  if (S.dirty && leaveAsked && since > 300 && since < 120000 && !loadJson(KEEP_ON_LEAVE_KEY, false)) {
+    try { localStorage.setItem(LEFT_PREFIX + SESSION, '1'); } catch (e) { /* storage full */ }
+    dropDraft();
+  } else if (!S.dirty && (DRAFT.written || DRAFT.busy)) dropDraft();
+});
 async function writeDraft() {
   if (DRAFT.busy) { DRAFT.again = true; return; }
   if (!S.dirty || !S.pdf || !S.baseBytes) return;
@@ -3819,6 +3832,7 @@ async function leftDrafts() {               // copies from windows that are no l
   const out = [];
   for (const m of metas) {
     if (!m || m.session === SESSION || held?.has('quickpdf-' + m.session)) continue;
+    if (localStorage.getItem(LEFT_PREFIX + m.session)) { dropDraft(m.session); localStorage.removeItem(LEFT_PREFIX + m.session); continue; }   // closed with Leave
     if (Date.now() - m.time > DRAFT_DAYS * 864e5) { dropDraft(m.session); continue; }
     out.push(m);
   }
@@ -3899,6 +3913,7 @@ async function openSettings() {
   refreshSigSelect(); renderSettingsStamp();
   $('#set-author').value = noteAuthor(); $('#set-print-notes').checked = !!loadJson(PRINT_NOTES_KEY, false);
   $('#set-scripts').checked = scriptsWanted();
+  $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : 'No folders yet: Edge asks before each save';
   $('#dlg-settings').showModal();
@@ -3907,6 +3922,7 @@ $('#b-settings').onclick = openSettings;
 $('#set-close').onclick = () => $('#dlg-settings').close();
 $('#set-author').addEventListener('input', (e) => { saveJson(AUTHOR_KEY, e.target.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); });
 $('#set-print-notes').onchange = (e) => saveJson(PRINT_NOTES_KEY, e.target.checked);
+$('#set-keep-leave').onchange = (e) => saveJson(KEEP_ON_LEAVE_KEY, e.target.checked);
 $('#set-scripts').onchange = async (e) => {
   saveJson(SCRIPTS_KEY, e.target.checked);
   if (S.pdf && !FORM.on) {                       // this file's fields: the scripts start or stop now (typed answers stay)
@@ -4235,7 +4251,7 @@ window.addEventListener('drop', async (e) => {
   if (!entries.length) { alert('Please drop a PDF or a picture (PNG, JPG).'); return; }
   openFiles(entries);
 });
-window.addEventListener('beforeunload', (e) => { if (S.dirty && !S.restarting) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (S.dirty && !S.restarting) { e.preventDefault(); e.returnValue = ''; leaveAsked = Date.now(); } });
 
 /* ============================== keyboard ============================== */
 window.addEventListener('keydown', (e) => {
