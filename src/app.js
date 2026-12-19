@@ -4019,11 +4019,140 @@ async function printDoc() {
   } finally { setTimeout(cleanup, 1000); }
 }
 
+/* ============================== pictures become PDFs ============================== */
+// A PNG or JPG (a scan, a photo, a screenshot) opens as a PDF: one page per picture, at its real size when
+// the picture says how many dots per inch it has, else on a sheet of paper. The picture goes in untouched
+// where it can (PNG and JPG), so nothing is lost. Nothing is saved until you save it as a PDF.
+const IMG_RE = /\.(png|jpe?g|jfif|gif|webp|bmp)$/i;
+const IMG_TYPES = { 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg', '.jfif'], 'image/gif': ['.gif'], 'image/webp': ['.webp'], 'image/bmp': ['.bmp'] };
+const OPEN_TYPES = [{ description: 'PDFs and pictures', accept: { 'application/pdf': ['.pdf'], ...IMG_TYPES } }];
+const isImageName = (name, type) => IMG_RE.test(name || '') || !!IMG_TYPES[type || ''];
+const isPdfName = (name, type) => /\.pdf$/i.test(name || '') || type === 'application/pdf';
+const be32 = (b, i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+function imageDpi(b) {                          // dots per inch the picture records: PNG pHYs, JPEG JFIF, or null
+  if (b[0] === 0x89 && b[1] === 0x50) {
+    for (let i = 8; i + 12 <= b.length;) {
+      const len = be32(b, i), type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
+      if (type === 'pHYs' && b[i + 16] === 1) return [be32(b, i + 8) * 0.0254, be32(b, i + 12) * 0.0254];
+      if (type === 'IDAT' || type === 'IEND') break;
+      i += 12 + len;
+    }
+  } else if (b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 16 < b.length && b[i] === 0xff;) {
+      const m = b[i + 1], len = (b[i + 2] << 8) | b[i + 3];
+      if (m === 0xe0 && String.fromCharCode(...b.subarray(i + 4, i + 9)) === 'JFIF\0') {
+        const u = b[i + 11], x = (b[i + 12] << 8) | b[i + 13], y = (b[i + 14] << 8) | b[i + 15];
+        if (u === 1) return [x, y];
+        if (u === 2) return [x * 2.54, y * 2.54];
+      }
+      if (m === 0xda) break;
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+function jpegTurned(b) {                        // a phone photo stored sideways with a note to turn it (EXIF orientation)
+  for (let i = 2; i + 4 < b.length && b[i] === 0xff;) {
+    const m = b[i + 1], len = (b[i + 2] << 8) | b[i + 3];
+    if (m === 0xe1 && String.fromCharCode(...b.subarray(i + 4, i + 10)) === 'Exif\0\0') {
+      const t = i + 10, le = b[t] === 0x49, u16 = (o) => (le ? b[o] | (b[o + 1] << 8) : (b[o] << 8) | b[o + 1]);
+      const u32 = (o) => (le ? (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0 : be32(b, o));
+      const ifd = t + u32(t + 4), n = u16(ifd);
+      for (let k = 0; k < n; k++) { const e = ifd + 2 + 12 * k; if (u16(e) === 0x0112) return u16(e + 8) > 1; }
+      return false;
+    }
+    if (m === 0xda) break;
+    i += 2 + len;
+  }
+  return false;
+}
+const paperSize = () => (/^(en-(US|CA|PH)|es-(MX|US)|fr-CA)$/i.test(navigator.language || '') ? [612, 792] : [595.28, 841.89]);
+function picturePage(w, h, dpi) {              // [page width, height, x, y, drawn width, height] in points
+  if (dpi && dpi[0] >= 100 && dpi[0] <= 1200 && dpi[1] >= 100 && dpi[1] <= 1200) {
+    const pw = w / dpi[0] * 72, ph = h / dpi[1] * 72;
+    if (Math.min(pw, ph) >= 144 && Math.max(pw, ph) <= 1440) return [pw, ph, 0, 0, pw, ph];   // a scan: its real size
+  }
+  let [PW, PH] = paperSize();
+  if (w > h) [PW, PH] = [PH, PW];
+  if (Math.min(w, h) >= 1000 && Math.abs(w / h - PW / PH) < 0.03) return [PW, PH, 0, 0, PW, PH];  // a full-page scan that doesn't say its size
+  const s = Math.min((PW - 72) / w, (PH - 72) / h, 0.75);        // else on the paper, half-inch margins, never bigger than on screen
+  return [PW, PH, (PW - w * s) / 2, (PH - h * s) / 2, w * s, h * s];
+}
+async function imagesToPdf(files, title) {
+  const P = PDFLib, doc = await P.PDFDocument.create();
+  for (const f of files) {
+    const b = new Uint8Array(await f.arrayBuffer());
+    let bmp;
+    try { bmp = await createImageBitmap(new Blob([b])); }
+    catch (e) { throw new Error(`${f.name} could not be read as a picture.`); }
+    const { width: w, height: h } = bmp, png = b[0] === 0x89 && b[1] === 0x50, jpg = b[0] === 0xff && b[1] === 0xd8;
+    let img = null;
+    try { if (png) img = await doc.embedPng(b); else if (jpg && !jpegTurned(b)) img = await doc.embedJpg(b); } catch (e) { img = null; }
+    if (!img) {                                 // GIF, WebP, BMP, a photo to turn upright, or a file pdf-lib can't take as it is
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(bmp, 0, 0);
+      const asJpg = jpg || /webp/i.test(f.type || f.name);
+      const out = await new Promise((ok) => c.toBlob(ok, asJpg ? 'image/jpeg' : 'image/png', 0.92));
+      const ob = new Uint8Array(await out.arrayBuffer());
+      img = asJpg ? await doc.embedJpg(ob) : await doc.embedPng(ob);
+      c.width = c.height = 0;
+    }
+    bmp.close();
+    const [pw, ph, x, y, dw, dh] = picturePage(w, h, jpg && jpegTurned(b) ? null : imageDpi(b));
+    doc.addPage([pw, ph]).drawImage(img, { x, y, width: dw, height: dh });
+  }
+  doc.setTitle(title); doc.setProducer('QuickPDF'); doc.setCreator('QuickPDF');
+  return doc.save({ useObjectStreams: false });
+}
+const picName = (name) => name.replace(IMG_RE, '') + '.pdf';
+// files about to be opened: pictures are turned into PDFs first (several at once: one PDF, or one each)
+async function picturesToPdfs(entries) {
+  const pics = entries.filter((e) => isImageName(e.name, e.file?.type));
+  if (!pics.length) return entries;
+  let together = false;
+  if (pics.length > 1) {
+    const d = $('#dlg-pics');
+    $('#pics-one').textContent = `One PDF with ${pics.length} pages`;
+    $('#pics-text').textContent = `You opened ${pics.length} pictures. Put them together as pages of one PDF (in name order), or make a separate PDF for each?`;
+    const pick = await new Promise((res) => {
+      $('#pics-one').onclick = () => { d.close(); res('one'); };
+      $('#pics-each').onclick = () => { d.close(); res('each'); };
+      d.onclose = () => { if (!d.open) res(null); };
+      d.showModal();
+    });
+    if (!pick) return entries.filter((e) => !pics.includes(e));
+    together = pick === 'one';
+  }
+  busy(true, 'Making the PDF…');
+  try {
+    const files = [];
+    for (const e of pics) files.push(e.handle ? await e.handle.getFile() : e.file);
+    const make = async (fs, name) => ({ file: new File([await imagesToPdf(fs, name.replace(/\.pdf$/i, ''))], name, { type: 'application/pdf' }), name, pictures: fs.length });
+    const made = [];
+    if (together) {
+      const order = files.map((f, i) => [f, i]).sort((a, b) => a[0].name.localeCompare(b[0].name, undefined, { numeric: true, sensitivity: 'base' }));
+      made.push(await make(order.map(([f]) => f), picName(order[0][0].name)));
+    } else for (const f of files) made.push(await make([f], picName(f.name)));
+    const out = [];                                 // in the order they came, the combined PDF where the first picture was
+    let first = true;
+    for (const e of entries) {
+      if (!pics.includes(e)) out.push(e);
+      else if (!together) out.push(made.shift());
+      else if (first) { out.push(made[0]); first = false; }
+    }
+    return out;
+  } catch (e) {
+    alert('Could not make a PDF from the picture:\n' + e.message);
+    return entries.filter((x) => !pics.includes(x));
+  } finally { busy(false); }
+}
+
 /* ============================== opening UI ============================== */
 async function addDialog() {                  // the + after the tabs: open more files, keep these
   if (!window.showOpenFilePicker) { addingFiles = true; $('#file-input').click(); return; }
   try {
-    const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+    const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: OPEN_TYPES });
     await addEntries(hs.map((h) => ({ handle: h, name: h.name })));
   } catch (e) { if (e.name !== 'AbortError') console.error(e); }
 }
@@ -4032,7 +4161,7 @@ async function openDialog() {
   addingFiles = false;
   if (window.showOpenFilePicker) {
     try {
-      const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: OPEN_TYPES });
       return openFiles(hs.map((h) => ({ handle: h, name: h.name })));
     } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -4056,10 +4185,10 @@ window.addEventListener('drop', async (e) => {
     const handle = await hp;
     const file = handle && handle.kind === 'file' ? null : f;
     const name = handle?.name || f?.name || '';
-    if (!/\.pdf$/i.test(name) && f?.type !== 'application/pdf') continue;
+    if (!isPdfName(name, f?.type) && !isImageName(name, f?.type)) continue;
     entries.push(handle && handle.kind === 'file' ? { handle, name } : { file, name });
   }
-  if (!entries.length) { alert('Please drop a PDF file.'); return; }
+  if (!entries.length) { alert('Please drop a PDF or a picture (PNG, JPG).'); return; }
   openFiles(entries);
 });
 window.addEventListener('beforeunload', (e) => { if (S.dirty && !S.restarting) { e.preventDefault(); e.returnValue = ''; } });
@@ -4400,9 +4529,10 @@ async function orgInsertFiles(files, at = orgInsertAt()) {
   busy(true, 'Adding pages…');
   try {
     for (const f of files) {
-      if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') continue;
+      const pic = isImageName(f.name, f.type);
+      if (!isPdfName(f.name, f.type) && !pic) continue;
       try {
-        let bytes = new Uint8Array(await f.arrayBuffer());
+        let bytes = pic ? await imagesToPdf([f], f.name) : new Uint8Array(await f.arrayBuffer());
         if (looksEncrypted(bytes)) {
           const u = await unlockPdf(bytes, f.name);
           busy(true, 'Adding pages…');
@@ -4431,13 +4561,13 @@ async function orgInsertFiles(files, at = orgInsertAt()) {
 async function orgPickFiles() {
   if ('showOpenFilePicker' in window) {
     try {
-      const hs = await window.showOpenFilePicker({ id: 'quickpdf-insert', multiple: true, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      const hs = await window.showOpenFilePicker({ id: 'quickpdf-insert', multiple: true, types: OPEN_TYPES });
       orgInsertFiles(await Promise.all(hs.map((h) => h.getFile())));
     } catch (e) { if (e.name !== 'AbortError') console.warn(e); }
     return;
   }
   const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = 'application/pdf,.pdf'; inp.multiple = true;
+  inp.type = 'file'; inp.accept = 'application/pdf,.pdf,image/png,image/jpeg,image/gif,image/webp,image/bmp'; inp.multiple = true;
   inp.onchange = () => orgInsertFiles([...inp.files]);
   inp.click();
 }
@@ -4773,7 +4903,8 @@ function ocrLines(tsv) {
     else if (c[0] === '5') {
       const t = c.slice(11).join(' ').trim(), conf = +c[10];
       const specks = (!/[\p{L}\p{N}&]/u.test(t)) || (t.length === 1 && /\p{L}/u.test(t) && !/[aAI]/.test(t) && conf < 50);   // dust and lines read as | : i
-      if (t && conf >= 20 && !specks && box.w > 0 && box.h > 0) lines.get(key)?.words.push({ ...box, t, conf });
+      const unsure = conf < 20 && [...t.matchAll(/[\p{L}\p{N}]/gu)].length < 3;     // a doubtful real word still helps Find: keep it
+      if (t && !unsure && !specks && box.w > 0 && box.h > 0) lines.get(key)?.words.push({ ...box, t, conf });
     }
   }
   return [...lines.values()].filter((l) => l.words.length);
@@ -4914,7 +5045,8 @@ async function ocrHint(token) {              // just opened a scan: say there's 
   const n = Math.min(3, S.pages.length);
   for (let pi = 0; pi < n; pi++) if (await pageLetters(pi) >= OCR_MIN_CHARS) return;
   if (token !== S.docToken) return;
-  toast('This PDF looks like a scan', 'OCR (top bar) reads its words so you can find and copy them', 6000);
+  if (S.fromPictures) toast(`📄 Made a PDF from ${S.fromPictures === 1 ? 'the picture' : S.fromPictures + ' pictures'}`, 'OCR (top bar) reads the words · Save keeps it as a PDF', 6500);
+  else toast('This PDF looks like a scan', 'OCR (top bar) reads its words so you can find and copy them', 6000);
 }
 
 /* ============================== Header & footer ============================== */
@@ -7648,12 +7780,14 @@ async function openEntry(i) {
   let file;
   try { file = e.handle ? await e.handle.getFile() : e.file; }
   catch (err) { alert(`Could not open ${e.name}:\n${err.message}`); return false; }
+  S.fromPictures = e.pictures || 0;
   const ok = await openFile(file, e.handle || null);
   if (ok) S.listIdx = i;
   updateFileSwitcher();
   return ok;
 }
-async function openFiles(entries) {          // a new list replaces the old one
+async function openFiles(entries, made = false) {          // a new list replaces the old one
+  if (!made) entries = await picturesToPdfs(entries);
   if (!entries.length) return;
   if (S.dirty && !confirm('You have unsaved changes. Open other files anyway?')) return;
   S.dirty = false;
@@ -7664,8 +7798,9 @@ async function addLaunchedFiles(handles) {    // files opened from Explorer
   return addEntries(handles.map((h) => ({ handle: h, name: h.name })));
 }
 async function addEntries(entries) {          // add to this window's files (Explorer, the + tab)
+  entries = await picturesToPdfs(entries);
   if (!entries.length) return;
-  if (!S.pdf) return openFiles(entries);
+  if (!S.pdf) return openFiles(entries, true);
   // a file is already open: add the new files to this window's list (skipping ones already there)
   const fresh = [];
   for (const e of entries) {

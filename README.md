@@ -4,7 +4,7 @@ A fast, simple PDF viewer and markup tool that runs in Edge or Chrome. It can al
 
 Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures that you draw, type in a handwriting font, or upload from a picture (Space places your ★ favourite), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
 
-OCR reads the words on scanned pages (English, using Tesseract inside the page) and adds them as hidden text, so you can find, select and copy them.
+Pictures (PNG, JPG, GIF, WebP, BMP) open as PDFs, one page each. OCR reads the words on scanned pages (English, using Tesseract inside the page) and adds them as hidden text, so you can find, select and copy them.
 
 Your PDFs never leave your computer. The page opens and saves files locally and sends nothing anywhere. Signatures are kept in the browser's storage on your PC.
 

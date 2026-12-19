@@ -75,6 +75,7 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #dlg-pass .err, #dlg-protect .err { color: #c62828; font-size: 13px; min-height: 1.2em; margin: 4px 0 8px; }
 #dlg-protect { width: min(500px, 94vw); }
 #dlg-ocr { width: min(480px, 94vw); }
+#dlg-pics { width: min(440px, 94vw); } #pics-text { margin: 0 0 6px; line-height: 1.45; }
 #dlg-ocr .ocr-intro { margin: 0 0 12px; color: #444; font-size: 13.5px; line-height: 1.45; }
 #dlg-ocr .ocr-opt { display: flex; gap: 8px; align-items: baseline; margin: 7px 0; cursor: pointer; }
 #dlg-ocr .ocr-hint { color: #777; font-size: 12.5px; }
@@ -814,7 +815,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="org-ghost"></div>
 </div>
 <div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="lock-badge" role="button" tabindex="0"></span><span id="signed-badge" title="">🔏 Digitally signed</span><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
-<input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="file-input" accept="application/pdf,.pdf,image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple hidden>
 <div id="busy"><span id="busy-text">Working…</span></div>
 
 <dialog id="dlg-sig">
@@ -1003,6 +1004,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Ctrl + Page Up / Down</td><td>Previous / next file tab. Open several with Ctrl+O, drag and drop, or + . ✓ = saved, orange dot = unsaved changes, × closes a tab</td></tr>
     <tr><td>Ctrl + scroll</td><td>Zoom. Ctrl + / − steps, Ctrl+0 = 100%, Ctrl+1 fit width, Ctrl+2 fit page. Click the % at the bottom right to pick or type a size</td></tr>
     <tr><td>Pages</td><td>Pages (top left) shows every page: drag to put them in order (Ctrl/Shift-click to move several), + Blank page, + Pages from PDF (or drag PDFs in from Explorer), Turn left / right ([ ]), Duplicate, Remove (Del). Annotations turn with their page. Done applies it, Ctrl+Z undoes it</td></tr>
+    <tr><td>Pictures</td><td>Open or drop PNG and JPG pictures (also GIF, WebP, BMP) and they become a PDF: one page each, at their real size when the picture records it (scans), else on a sheet of paper. Several at once: one PDF in name order, or one each. In Pages you can add pictures as pages. Then OCR reads their words</td></tr>
     <tr><td>OCR</td><td>OCR (top left) reads the words on scanned pages and adds them as hidden text under the picture, so Find, selecting, copying and Edit text work on scans. The pages look the same. English; runs on this computer, nothing is sent anywhere. Ctrl+Z takes it out</td></tr>
     <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
@@ -1076,6 +1078,11 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   </div>
   <div id="ocr-prog"><div id="ocr-bar"><i></i></div><p id="ocr-msg"></p></div>
   <div class="row"><span class="grow"></span><button id="ocr-cancel">Cancel</button><button class="primary" id="ocr-ok">Start</button></div>
+</dialog>
+<dialog id="dlg-pics">
+  <h2>📄 Pictures to PDF</h2>
+  <p id="pics-text"></p>
+  <div class="row"><span class="grow"></span><button id="pics-each">A PDF for each picture</button><button class="primary" id="pics-one">One PDF</button></div>
 </dialog>
 <dialog id="dlg-recover">
   <h2>Recover unsaved work?</h2>

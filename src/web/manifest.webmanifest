@@ -16,7 +16,7 @@
   "file_handlers": [
     {
       "action": "./",
-      "accept": { "application/pdf": [".pdf"] },
+      "accept": { "application/pdf": [".pdf"], "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] },
       "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }],
       "launch_type": "single-client"
     }
