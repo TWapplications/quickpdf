@@ -430,9 +430,9 @@ const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
 // The date put on stamps: today, unless changed in the Stamp menu (for back- or post-dating; until pdFU closes)
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const stampDateNow = () => (S.stampDate && S.stampDate !== todayISO() ? new Date(S.stampDate + 'T12:00:00') : new Date());
-function fmtDate(fmt, d = stampDateNow()) {
-  const p2 = (n) => String(n).padStart(2, '0');
-  const v = { YYYY: d.getFullYear(), YY: p2(d.getFullYear() % 100), MMM: MONTHS[d.getMonth()], MM: p2(d.getMonth() + 1), DD: p2(d.getDate()), D: d.getDate() };
+function fmtDate(fmt, d = stampDateNow(), mixed = false) {
+  const p2 = (n) => String(n).padStart(2, '0'), mon = MONTHS[d.getMonth()];
+  const v = { YYYY: d.getFullYear(), YY: p2(d.getFullYear() % 100), MMM: mixed ? mon[0] + mon.slice(1).toLowerCase() : mon, MM: p2(d.getMonth() + 1), DD: p2(d.getDate()), D: d.getDate() };
   return fmt.replace(/YYYY|YY|MMM|MM|DD|D/g, (k) => v[k]);
 }
 function loadStamps() {
@@ -454,9 +454,10 @@ const curStamp = () => S.stamps.find((s) => s.id === localStorage.getItem(STAMP_
 function setCurStamp(id) { try { localStorage.setItem(STAMP_CUR_KEY, id); } catch (e) { /* ignore */ } updateStampButton(); }
 // A design -> the fields of a stamp item. The date is today's, written in as plain text.
 function stampFromDesign(d, withSigData = true) {
-  const lines = [(d.main || 'COPY').toUpperCase()];
-  if (d.date) lines.push(fmtDate(d.date));
-  if (d.extra) lines.push(d.extra.toUpperCase());
+  const cap = (t) => (d.lower ? t : t.toUpperCase());       // All capitals (the default), or the letters as typed
+  const lines = [cap(d.main || 'COPY')];
+  if (d.date) lines.push(fmtDate(d.date, undefined, !!d.lower));
+  if (d.extra) lines.push(cap(d.extra));
   const out = { label: lines[0], lines, sigLine: !!d.sigLine, dbl: d.border === 'double' || !!d.dbl };
   if (d.color) out.color = d.color;
   if (d.date) { out.dateLine = 1; if (d.bigDate) out.bigDate = true; if (d.dateColor) out.dateColor = d.dateColor; }
@@ -466,6 +467,7 @@ function stampFromDesign(d, withSigData = true) {
   if (d.sigLine && d.lineStyle && d.lineStyle !== 'x') out.lineStyle = d.lineStyle;
   if (d.sigLine && d.sigScale && d.sigScale !== 1) out.sigScale = d.sigScale;
   if (d.id) out.design = d.id;
+  if (d.lower) out.lower = true;
   if (d.font && d.font !== 'sans') out.font = d.font;
   if (d.spacing) out.spacing = d.spacing;
   if (d.ink && d.ink < 1) out.ink = d.ink;
@@ -513,6 +515,7 @@ function stampDialog(it, isNew) {
   } else if (onPages.length === n && n > 1) scope = 'all';
   else if (onPages.length > 1) { scope = 'some'; list = onPages.map((p) => p + 1).join(', '); }
   $('#st-label').value = stampLabel(it);
+  dlg.classList.toggle('lower', !!it.lower);
   const hasDate = it.dateLine && it.lines?.[it.dateLine] !== undefined;
   $('#st-date-line').style.display = hasDate ? '' : 'none';
   $('#st-dateline').value = hasDate ? it.lines[it.dateLine] : '';
@@ -538,7 +541,8 @@ $('#dlg-stamp .st-quick').onclick = (e) => { const b = e.target.closest('[data-w
 $('#st-cancel').onclick = () => $('#dlg-stamp').close();
 $('#stamp-form').addEventListener('submit', (e) => {
   const it = stampDialog.it, dlg = $('#dlg-stamp'), n = S.pages.length;
-  const label = $('#st-label').value.trim().toUpperCase().slice(0, 30) || 'COPY';
+  const cap = (t) => (it.lower ? t : t.toUpperCase());
+  const label = cap($('#st-label').value.trim()).slice(0, 30) || 'COPY';
   const scope = dlg.querySelector('input[name="st-scope"]:checked')?.value || 'this';
   let pages = new Set([it.page]);
   if (n > 1 && scope === 'all') pages = new Set(S.pages.map((p) => p.index));
@@ -547,7 +551,7 @@ $('#stamp-form').addEventListener('submit', (e) => {
     if (typeof r === 'string') { e.preventDefault(); $('#st-err').textContent = r; $('#st-list').focus(); return; }
     pages = r;
   }
-  if (it.dateLine && it.lines?.[it.dateLine] !== undefined) it.lines[it.dateLine] = $('#st-dateline').value.trim().toUpperCase().slice(0, 30) || it.lines[it.dateLine];
+  if (it.dateLine && it.lines?.[it.dateLine] !== undefined) it.lines[it.dateLine] = cap($('#st-dateline').value.trim()).slice(0, 30) || it.lines[it.dateLine];
   if (dlg.dataset.isNew) try { localStorage.setItem(STAMP_SCOPE_KEY, JSON.stringify({ scope, list: $('#st-list').value })); } catch (err) { /* ignore */ }
   applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size);
 });
@@ -2618,15 +2622,15 @@ window.addEventListener('blur', () => { if (!stampDragId) closeStampMenu(); });
 let creating = null;                         // the design being made or changed
 function fillDateFormats() {
   const other = S.stampDate && S.stampDate !== todayISO();
-  $('#sn-date').innerHTML = '<option value="">No date</option>' + DATE_FMTS.map((f) => `<option value="${f}">${other ? 'Stamp date' : "Today's date"}: ${fmtDate(f)}</option>`).join('');
+  $('#sn-date').innerHTML = '<option value="">No date</option>' + DATE_FMTS.map((f) => `<option value="${f}">${other ? 'Stamp date' : "Today's date"}: ${fmtDate(f, undefined, !!creating?.lower)}</option>`).join('');
 }
 fillDateFormats();
 const customSwatch = (id) => `<label class="swatch custom" title="Any colour"><input type="color" id="${id}"><span>+</span></label>`;
 $('#sn-colors').innerHTML = STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('sn-color-any');
 function openStampCreator(d) {
-  fillDateFormats();
   creating = d ? { ...d } : { id: 's' + Date.now().toString(36), main: '', date: '', extra: '', sigLine: false, withSig: false, color: STAMP_COLORS[0] };
   if (creating.dbl && !creating.border) creating.border = 'double';
+  fillDateFormats();
   $('#sn-title').textContent = d ? 'Change stamp' : 'New stamp';
   $('#sn-main').value = creating.main || '';
   $('#sn-date').value = creating.date || '';
@@ -2645,6 +2649,7 @@ function openStampCreator(d) {
   $('#sn-rot').value = creating.rot || 0;
   $('#sn-tilt').value = String(creating.tilt || 0);
   $('#sn-font').value = creating.font || 'sans';
+  $('#sn-caps').checked = !creating.lower;
   $('#sn-spacing').value = Math.round((creating.spacing || 0) * 100);
   $('#sn-ink').value = Math.round((creating.ink || 1) * 100);
   $('#sn-del').style.display = d && S.stamps.length > 1 ? '' : 'none';
@@ -2653,16 +2658,18 @@ function openStampCreator(d) {
   // sections fold away; any that is in use opens by itself, so nothing set is ever hidden
   $('#sn-f-date').open = !!(creating.date || creating.extra);
   $('#sn-f-sig').open = !!creating.sigLine;
-  $('#sn-f-look').open = !!((creating.font && creating.font !== 'sans') || creating.outline || creating.spacing || (creating.ink && creating.ink < 1) || creating.rot || creating.tilt);
+  $('#sn-f-look').open = !!((creating.font && creating.font !== 'sans') || creating.outline || creating.lower || creating.spacing || (creating.ink && creating.ink < 1) || creating.rot || creating.tilt);
   stampCreatorUpdate();
   $('#dlg-stampnew').showModal();
   $('#sn-main').focus();
 }
 function stampCreatorUpdate() {
   const c = creating;
-  c.main = $('#sn-main').value.trim().toUpperCase().slice(0, 30);
+  c.main = $('#sn-main').value.trim().slice(0, 30);            // kept as typed; stamps show it in capitals unless All capitals is off
+  if ($('#sn-caps').checked) delete c.lower; else c.lower = true;
+  $('#stamp-new-form').classList.toggle('lower', !!c.lower);
   c.date = $('#sn-date').value;
-  c.extra = $('#sn-extra').value.trim().toUpperCase().slice(0, 40);
+  c.extra = $('#sn-extra').value.trim().slice(0, 40);
   c.sigLine = $('#sn-sigline').checked;
   c.sigId = $('#sn-sig').value || undefined;
   c.withSig = c.sigLine && !!c.sigId;
@@ -2701,9 +2708,9 @@ function stampCreatorUpdate() {
   };
   markAny('sn-color-any', c.color, STAMP_COLORS); markAny('sn-dcolor-any', c.dateColor, STAMP_COLORS);
   // what a folded section holds, in a few words
-  $('#sn-sum-date').textContent = [c.date && fmtDate(c.date) + (c.bigDate ? ' (big)' : ''), c.extra].filter(Boolean).join(' · ') || 'None';
+  $('#sn-sum-date').textContent = [c.date && fmtDate(c.date, undefined, !!c.lower) + (c.bigDate ? ' (big)' : ''), c.extra].filter(Boolean).join(' · ') || 'None';
   $('#sn-sum-sig').textContent = !c.sigLine ? 'None' : c.withSig ? 'Your signature on the line' : 'Blank line to sign on paper';
-  $('#sn-sum-look').textContent = [$('#sn-font').selectedOptions[0].text.replace(/ \(.*/, ''), c.outline && 'outline', c.spacing && 'spaced', c.ink < 1 && 'faded ink',
+  $('#sn-sum-look').textContent = [$('#sn-font').selectedOptions[0].text.replace(/ \(.*/, ''), c.lower && 'mixed case', c.outline && 'outline', c.spacing && 'spaced', c.ink < 1 && 'faded ink',
     c.rot && c.rot + '°', c.tilt && 'random tilt'].filter(Boolean).join(' · ');
   $('#sn-preview').innerHTML = stampPreviewSvg({ ...c, main: c.main || 'WORDING' }, 0, 0, true, designH(c) * 4 / 3);   // true size: 1 pt = 4/3 screen px
 }
@@ -2750,6 +2757,7 @@ $('#sn-preview').addEventListener('keydown', (e) => {
 $('#sn-sig-reset').onclick = () => { delete creating.sigDx; delete creating.sigDy; stampCreatorUpdate(); };
 $('#stamp-new-form').addEventListener('input', (e) => {
   if (e.target.id === 'sn-size') snSizeTouched = true;
+  if (e.target.id === 'sn-caps') { const v = $('#sn-date').value; creating.lower = !e.target.checked; fillDateFormats(); $('#sn-date').value = v; }
   if (e.target.id === 'sn-rot-num') { const v = Math.round(+e.target.value); if (!Number.isFinite(v) || e.target.value === '') return; $('#sn-rot').value = clamp(v, -180, 180); }
   stampCreatorUpdate();
 });

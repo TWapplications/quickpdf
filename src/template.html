@@ -591,6 +591,7 @@ dialog .row .grow { flex: 1; }
 #dlg-stampnew input[type=text], #dlg-stampnew select { font: inherit; padding: 5px 8px; border: 1px solid #ccd3de; border-radius: 6px; min-width: 0; }
 #sn-main { font-weight: 700 !important; letter-spacing: .04em; text-transform: uppercase; }
 #sn-extra { text-transform: uppercase; }
+#stamp-new-form.lower #sn-main, #stamp-new-form.lower #sn-extra, #dlg-stamp.lower #st-label { text-transform: none; letter-spacing: 0; }
 #dlg-stampnew input::placeholder { text-transform: none; font-weight: 400; letter-spacing: 0; }
 #dlg-stampnew label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 #dlg-stampnew .sn-checks { display: flex; flex-direction: column; gap: 5px; }
@@ -965,6 +966,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <div class="sn-grid">
       <span>Font</span><div class="sn-inline"><select id="sn-font"><option value="sans">Plain (Helvetica)</option><option value="narrow">Narrow (Oswald)</option><option value="serif">Classic (Times)</option><option value="mono">Typewriter (Courier)</option></select>
         <select id="sn-letters"><option value="solid">Solid letters</option><option value="outline">Outline (hollow)</option></select></div>
+      <span>Capitals</span><div class="sn-inline"><label title="Untick to keep the letters exactly as you type them, e.g. Approved by"><input type="checkbox" id="sn-caps"> All capitals</label></div>
       <span>Letter spacing</span><div class="sn-inline"><input type="range" id="sn-spacing" min="0" max="60" step="2"><span id="sn-spacing-val" class="lbl"></span></div>
       <span>Ink</span><div class="sn-inline"><input type="range" id="sn-ink" min="40" max="100" step="5"><span id="sn-ink-val" class="lbl"></span></div>
       <span>Angle</span><div class="sn-inline"><input type="range" id="sn-rot" min="-180" max="180" step="1" list="sn-rot-ticks" title="Left of centre turns it anticlockwise, right turns it clockwise. All the way = upside down">
