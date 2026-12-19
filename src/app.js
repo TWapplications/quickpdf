@@ -196,6 +196,11 @@ async function loadLibraries() {
     document.head.appendChild(s);
   });
 }
+// The narrow stamp font (Oswald Bold, SIL Open Font License): on screen as a web font, stored in saved PDFs
+async function loadStampFonts() {
+  try { const f = new FontFace('QP Oswald', await resource('stampfont/oswald-700.woff'), { weight: '700' }); await f.load(); document.fonts.add(f); }
+  catch (e) { console.warn('narrow stamp font', e); }     // stamps fall back to Arial Narrow
+}
 function docParams(bytes) {
   return { data: bytes, worker: S.pdfWorker, BinaryDataFactory: EmbeddedData, useWorkerFetch: false, cMapUrl: 'x/', cMapPacked: true,
            standardFontDataUrl: 'x/', useSystemFonts: false, fontExtraProperties: true, wasmUrl: 'x/', isEvalSupported: false, enableScripting: false };
@@ -349,7 +354,7 @@ function stampDefaultH() { const v = +localStorage.getItem(STAMP_SIZE_KEY); retu
 function setStampDefaultH(h) { try { localStorage.setItem(STAMP_SIZE_KEY, String(h)); } catch (e) { /* ignore */ } }
 const stampLabel = (it) => stampLines(it)[0];
 const stampLines = (it) => (it.lines?.length ? it.lines : [it.label || 'COPY']);
-const STAMP_FONTS = { sans: ['Helvetica, Arial, sans-serif', 'Helvetica-Bold'], serif: ["'Times New Roman', Times, 'Liberation Serif', serif", 'Times-Bold'],
+const STAMP_FONTS = { sans: ['Helvetica, Arial, sans-serif', 'Helvetica-Bold'], narrow: ["'QP Oswald', 'Arial Narrow', sans-serif", 'Oswald-Bold'], serif: ["'Times New Roman', Times, 'Liberation Serif', serif", 'Times-Bold'],
                       mono: ["'Courier New', Courier, 'Liberation Mono', monospace", 'Courier-Bold'] };
 const stampFontCss = (it) => (STAMP_FONTS[it?.font] || STAMP_FONTS.sans)[0];
 function stampUnits(label, it = null, ls = 0) {
@@ -2645,6 +2650,10 @@ function openStampCreator(d) {
   $('#sn-del').style.display = d && S.stamps.length > 1 ? '' : 'none';
   $('#sn-err').textContent = '';
   snSizeTouched = !!creating.h;
+  // sections fold away; any that is in use opens by itself, so nothing set is ever hidden
+  $('#sn-f-date').open = !!(creating.date || creating.extra);
+  $('#sn-f-sig').open = !!creating.sigLine;
+  $('#sn-f-look').open = !!((creating.font && creating.font !== 'sans') || creating.outline || creating.spacing || (creating.ink && creating.ink < 1) || creating.rot || creating.tilt);
   stampCreatorUpdate();
   $('#dlg-stampnew').showModal();
   $('#sn-main').focus();
@@ -2672,6 +2681,7 @@ function stampCreatorUpdate() {
   $('#sn-sigsize-row').classList.toggle('off', !c.sigLine);
   $('#sn-sigsize-val').textContent = $('#sn-sigsize').value + '%';
   $('#sn-sigmove').classList.toggle('off', !c.withSig);
+  $('#sn-sigmove-lbl').classList.toggle('off', !c.withSig);
   $('#sn-sig-reset').disabled = !(c.sigDx || c.sigDy);
   $('#sn-preview').tabIndex = c.withSig ? 0 : -1;
   if (snSizeTouched) c.h = +$('#sn-size').value; else $('#sn-size').value = Math.round(designH(c));
@@ -2690,6 +2700,11 @@ function stampCreatorUpdate() {
     lab.classList.toggle('on', !!other); lab.style.background = other ? col : ''; if (other) $('#' + id).value = col;
   };
   markAny('sn-color-any', c.color, STAMP_COLORS); markAny('sn-dcolor-any', c.dateColor, STAMP_COLORS);
+  // what a folded section holds, in a few words
+  $('#sn-sum-date').textContent = [c.date && fmtDate(c.date) + (c.bigDate ? ' (big)' : ''), c.extra].filter(Boolean).join(' · ') || 'None';
+  $('#sn-sum-sig').textContent = !c.sigLine ? 'None' : c.withSig ? 'Your signature on the line' : 'Blank line to sign on paper';
+  $('#sn-sum-look').textContent = [$('#sn-font').selectedOptions[0].text.replace(/ \(.*/, ''), c.outline && 'outline', c.spacing && 'spaced', c.ink < 1 && 'faded ink',
+    c.rot && c.rot + '°', c.tilt && 'random tilt'].filter(Boolean).join(' · ');
   $('#sn-preview').innerHTML = stampPreviewSvg({ ...c, main: c.main || 'WORDING' }, 0, 0, true, designH(c) * 4 / 3);   // true size: 1 pt = 4/3 screen px
 }
 let snSizeTouched = false;
@@ -3175,7 +3190,7 @@ function itemOps(it, ctx) {
         const squeeze = (t.w / (sFont.widthOfTextAtSize(label, 1) * t.f + tc * (n - 1))) * 100;     // stretch to the same width as on screen
         ops.push(P.setFillingRgbColor(...(t.color ? hexRgb(t.color) : [r, g, b])), P.beginText(), P.setFontAndSize(sfName, t.f), P.setCharacterSqueeze(squeeze), P.setCharacterSpacing(tc));
         if (t.outline) ops.push(P.setLineWidth(t.f * 0.035), P.setTextRenderingMode(P.TextRenderingMode.Outline));
-        ops.push(P.setTextMatrix(1, 0, 0, -1, t.x, t.y), P.showText(ctx.bold.encodeText(label)));
+        ops.push(P.setTextMatrix(1, 0, 0, -1, t.x, t.y), P.showText(sFont.encodeText(label)));
         if (t.outline) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
         ops.push(P.endText());
       }
@@ -3413,7 +3428,10 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   const stampFonts = {}, stampSets = {};               // bold Times / Courier for stamps that use them
   for (const it of S.items) {
     const face = it.kind === 'stamp' && STAMP_FONTS[it.font]?.[1];
-    if (face && face !== 'Helvetica-Bold' && !stampFonts[face]) { stampFonts[face] = await doc.embedFont(face); stampSets[face] = new Set(stampFonts[face].getCharacterSet()); }
+    if (!face || face === 'Helvetica-Bold' || stampFonts[face]) continue;
+    if (face === 'Oswald-Bold') { await loadFontkit(); doc.registerFontkit(window.fontkit); stampFonts[face] = await doc.embedFont(await resource('stampfont/oswald-700.woff'), { subset: true }); }
+    else stampFonts[face] = await doc.embedFont(face);
+    stampSets[face] = new Set(stampFonts[face].getCharacterSet());
   }
   const fontSets = Object.fromEntries(Object.entries(fonts).filter(([, v]) => v).map(([k, v]) => [k, new Set(v.getCharacterSet())]));
   const byPage = new Map();
@@ -8959,7 +8977,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   loadSigs();
   updateStampButton();
   status('Loading…');
-  libsReady = loadLibraries();
+  libsReady = Promise.all([loadLibraries(), loadStampFonts()]);
   libsReady.catch(() => {});
   listenForLaunchFiles();
   // The start card shows straight away, while the PDF engine loads. In the installed app a file may be on its

@@ -77,6 +77,7 @@ for f in sorted((PDFJS / "standard_fonts").iterdir()):
 SIG_FONTS = ("great-vibes", "dancing-script", "allura", "mr-dafoe")
 for f in SIG_FONTS:
     resources[f"sigfont/{f}.woff2"] = (LIBS / "fonts" / f / "package" / "files" / f"{f}-latin-400-normal.woff2").read_bytes()
+resources["stampfont/oswald-700.woff"] = (LIBS / "fonts" / "oswald" / "package" / "files" / "oswald-latin-700-normal.woff").read_bytes()   # the narrow stamp font
 for name in ("openjpeg.wasm", "jbig2.wasm", "qcms_bg.wasm"):
     resources["wasm/" + name] = (PDFJS / "wasm" / name).read_bytes()
 for f in sorted((PDFJS / "cmaps").iterdir()):
@@ -86,7 +87,7 @@ for f in sorted((PDFJS / "cmaps").iterdir()):
 licences = []
 for lic in [PDFJS / "LICENSE", PDFLIB / "LICENSE.md", PDFJS / "standard_fonts" / "LICENSE_FOXIT",
             PDFJS / "standard_fonts" / "LICENSE_LIBERATION"] + sorted((PDFJS / "wasm").glob("LICENSE_*")) + \
-           [LIBS / "fonts" / f / "package" / "LICENSE" for f in SIG_FONTS]:
+           [LIBS / "fonts" / f / "package" / "LICENSE" for f in SIG_FONTS + ("oswald",)]:
     licences.append(f"===== {lic.relative_to(LIBS)} =====\n{lic.read_text(errors='replace')}")
 
 res_html = "\n".join(f'<script type="application/x-quickpdf" data-res="{k}">{pack(v)}</script>'

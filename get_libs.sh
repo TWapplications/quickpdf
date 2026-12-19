@@ -12,8 +12,8 @@ rm -rf libs && mkdir -p libs/pdfjs libs/pdflib libs/fonts libs/fontkit libs/qpdf
 # Tesseract (compiled to WebAssembly) and its English data: OCR, reading the words on scanned pages
 (cd libs/tesseract && npm pack tesseract.js-core@7.0.0 --silent && tar xzf tesseract.js-core-*.tgz)
 (cd libs/tessdata && npm pack @tesseract.js-data/eng@1.0.0 --silent && tar xzf tesseract.js-data-eng-*.tgz)
-# handwriting fonts for typed signatures (SIL Open Font License)
-for f in great-vibes dancing-script allura mr-dafoe; do
+# handwriting fonts for typed signatures, and Oswald, the narrow stamp font (all SIL Open Font License)
+for f in great-vibes dancing-script allura mr-dafoe oswald; do
   mkdir -p "libs/fonts/$f"
   (cd "libs/fonts/$f" && npm pack "@fontsource/$f@5.3.1" --silent && tar xzf fontsource-*.tgz)
 done
