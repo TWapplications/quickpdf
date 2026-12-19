@@ -4,7 +4,7 @@
 
 A fast PDF viewer and editor that runs in Edge or Chrome. It can also be installed as an app.
 
-Web address: https://twapplications.github.io/pdfu/
+Web address: https://twapplications.github.io/pdFU/
 
 Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures that you draw, type in a handwriting font, or upload from a picture (Space places your ★ favourite), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
 
