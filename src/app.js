@@ -1369,7 +1369,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-hf', '#b-ocr', '#b-shrink', '#b-more'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-ocr', '#b-more'].forEach((s) => ($(s).disabled = !has));
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'QuickPDF') + (S.fileName ? ' - QuickPDF' : '');
@@ -6023,11 +6023,9 @@ function hfApply(next) {
   status(next ? 'Header & footer added. Ctrl+Z undoes; Header & footer again to change them.' : 'Header & footer removed.', 6000);
 }
 function wireHeaderFooter() {
-  $('#b-hf').onclick = openHeaderFooter;
   $('#b-ocr').onclick = openOcr;
-  $('#b-shrink').onclick = openShrink;
   $('#b-more').onclick = toggleMoreMenu;
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, shrink: openShrink, compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
@@ -8296,9 +8294,12 @@ if (['notes', 'bm'].includes(loadJson(SIDE_KEY, 'pages'))) setSideTab(loadJson(S
 function fitToolbar() {
   const bar = $('.bar1');
   if (!bar || !$('#b-settings')) return;
-  bar.classList.remove('compact', 'tiny');
+  bar.classList.remove('snug', 'words', 'compact', 'tiny');
   const wrapped = () => $('#b-settings').getBoundingClientRect().top > $('#b-open').getBoundingClientRect().top + 8;
-  if (wrapped()) bar.classList.add('compact');
+  // step down only as far as needed: tighter, then names without icons, then icons without names
+  if (wrapped()) bar.classList.add('snug');
+  if (wrapped()) bar.classList.add('words');
+  if (wrapped()) { bar.classList.remove('words'); bar.classList.add('compact'); }
   if (wrapped()) bar.classList.add('tiny');
 }
 let fitQueued = false;

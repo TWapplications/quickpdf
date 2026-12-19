@@ -86,6 +86,7 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #more-menu.open { display: flex; }
 #more-menu button { display: flex; align-items: flex-start; gap: 10px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 8px 9px; cursor: pointer; font: inherit; text-align: left; }
 #more-menu button:hover { background: #3a404a; }
+#more-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #more-menu .ico { width: 16px; color: #cfd6e0; text-align: center; }
 #more-menu .sub { display: block; font-size: 12px; color: var(--bar-dim); margin-top: 1px; }
 #b-more .caret { font-size: 10px; opacity: .7; }
@@ -329,7 +330,7 @@ body.form-tabs .page, body.form-tabs .page .textLayer span, body.form-pick .page
 #form-panel .fp-calcmsg { margin-top: 4px; }
 #form-panel > textarea { display: block; width: 100%; box-sizing: border-box; }
 body.form-mode .forms { display: none; }
-body.form-mode :is(#tools, #b-open, #b-pages, #b-hf, #b-ocr, #b-shrink, #b-more, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
+body.form-mode :is(#tools, #b-open, #b-pages, #b-ocr, #b-more, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
 body.form-mode #b-form { background: var(--accent); color: #fff; }
 #dlg-recover { width: min(560px, 94vw); }
 #dlg-recover h2 { margin: 0 0 6px; font-size: 18px; }
@@ -730,6 +731,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #help .about .build, #dlg-settings .about .build { color: #999; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
 @media (max-width: 2000px) { .btn .k { display: none; } }
+.bar1.snug .btn { padding-left: 4px; padding-right: 4px; } .bar1.snug { gap: 13px 5px; } .bar1.snug .grp { padding: 3px 3px; }   /* names don't fit: tighter first */
+.bar1.snug .shapes-btn .caret { font-size: 8px; margin-left: 1px; } .bar1.snug #tools .btn .ico { margin-right: 3px; }
+.bar1.words #tools .ico { display: none; }   /* then the names without their icons */
 .bar1.tiny .btn { padding-left: 4px; padding-right: 4px; } .bar1.tiny { gap: 13px 5px; } .bar1.tiny .grp { padding: 3px 3px; }   /* still too wide: tighter */
 .bar1.compact #tools .lbl, .bar1.compact .shapes-btn .caret { display: none; } .bar1.compact #tools .btn .ico { margin-right: 0; }   /* labels don't fit on one row: icons only (set by fitToolbar) */
 </style>
@@ -746,10 +750,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
     <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, turn or remove pages">Pages</button>
     <button class="btn" id="b-form" title="Prepare form: add fill-in fields (text boxes, tick boxes, lists, dates, signature boxes) or change the ones there">Form</button>
-    <button class="btn" id="b-hf" title="Header &amp; footer: page numbers, document number, revision, date… on every page">Header &amp; footer</button>
     <button class="btn" id="b-ocr" title="OCR, recognise text: read the words on scanned pages so you can find, select and copy them (the pages look the same)">OCR</button>
-    <button class="btn" id="b-shrink" title="Shrink: make the file smaller, for email. Big scans and photos are saved at less detail; you choose how much">Shrink</button>
-    <button class="btn" id="b-more" title="More: compare two versions, export pages as pictures or text">More <span class="caret">▾</span></button>
+    <button class="btn" id="b-more" title="More: header &amp; footer, shrink for email, compare two versions, export pages as pictures or text">More <span class="caret">▾</span></button>
   </div>
   <div class="grp tools">
     <span class="cap">Tools</span>
@@ -1071,9 +1073,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>Paste a picture</td><td>Ctrl+V with a picture copied (a screenshot from Win+Shift+S, a picture copied from a web page, email or document, or a picture file copied in Explorer) puts it on the page you're looking at: drag to move it, drag a corner to resize it. With no PDF open it becomes a new PDF; in Pages it becomes a new page</td></tr>
     <tr><td>Compare</td><td>More ▾ → Compare with another version: pick another open file or a file on your computer. Both show side by side, scrolling together: red is only in this file, green only in the other. The list at the right steps through the changes (F3 / Enter next, Shift+F3 back, Esc closes). Compares the text, not pictures or layout; scans need OCR first</td></tr>
     <tr><td>Export</td><td>More ▾ → Export pages: this page, all pages or a list, as PNG or JPG pictures (150 or 300 dpi, with your markups) or as text. Save, or Copy to paste straight into an email or document. Several pictures go into a folder you pick</td></tr>
-    <tr><td>Shrink</td><td>Shrink (top left) makes the file smaller, for email: big scans and photos are saved at less detail, from "A little smaller" to "Smallest". Text, fields and markups stay sharp. Look it over, Ctrl+Z puts it back; Save as keeps the original too</td></tr>
+    <tr><td>Shrink</td><td>More ▾ → Shrink makes the file smaller, for email: big scans and photos are saved at less detail, from "A little smaller" to "Smallest". Text, fields and markups stay sharp. Look it over, Ctrl+Z puts it back; Save as keeps the original too</td></tr>
     <tr><td>OCR</td><td>OCR (top left) reads the words on scanned pages and adds them as hidden text under the picture, so Find, selecting, copying and Edit text work on scans. The pages look the same. English; runs on this computer, nothing is sent anywhere. Ctrl+Z takes it out</td></tr>
-    <tr><td>Header &amp; footer</td><td>Header &amp; footer (top left): text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
+    <tr><td>Header &amp; footer</td><td>More ▾ → Header &amp; footer: text and pictures (e.g. a company logo) at the left, centre or right of the top and bottom of the pages, with page numbers ({page} of {pages}), a date (fixed, or today's when saved) and the file name. Skip the title page, start numbering at any number, choose font, size and colour. Save it all as a preset for other documents. Numbers update when pages move</td></tr>
     <tr><td>Ctrl+F</td><td>Find words anywhere in the PDF (also the 🔍 at the bottom right). Enter or F3 = next match, Shift+Enter = previous, Esc closes. Selected text is searched straight away</td></tr>
     <tr><td>Forms</td><td>PDFs with fill-in fields (shown with a light blue tint): click a field and type, tick boxes with a click, Tab goes to the next field. Saving fills in the real form, so Adobe and others see your answers</td></tr>
     <tr><td>Form</td><td>Form (top left) prepares a fill-in form: pick Text, Multi-line, Tick box, Radio button, Drop-down, Date or Signature in the bar, then click on the page or drag a box. Names come from the words next to each field (rename them at the right). Fields with the same name share one answer; radio buttons placed one after another form a group. Ctrl+D duplicates (for table rows). New fields copy the font, size, colour, border and fill of the nearest field already there, so boxes added to an existing form match it; change them in the panel (Font: Helvetica, Times, Courier, or a font the form already includes). Done writes real form fields that Adobe, Edge and phones can fill in; Ctrl+Z undoes it. Fields from other programs can be moved, renamed or deleted too</td></tr>
@@ -1197,6 +1199,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="ctx-menu" role="menu"></div>
 <div id="hide-menu" role="menu"></div>
 <div id="more-menu" role="menu">
+  <button data-act="hf"><span class="ico">☰</span><span class="name">Header &amp; footer…<span class="sub">page numbers, dates, a logo on every page</span></span></button>
+  <button data-act="shrink"><span class="ico">📦</span><span class="name">Shrink…<span class="sub">a smaller file, for email</span></span></button>
+  <div class="sep"></div>
   <button data-act="compare"><span class="ico">⇄</span><span class="name">Compare with another version…<span class="sub">see what changed, side by side</span></span></button>
   <button data-act="export"><span class="ico">⇩</span><span class="name">Export pages…<span class="sub">as PNG or JPG pictures, or the text</span></span></button>
 </div>
