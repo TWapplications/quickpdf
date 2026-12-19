@@ -1024,6 +1024,85 @@ async function renderDetail(pg, scale, vis) {
   if (pg.detail) pg.detail.replaceWith(c); else (pg.base ? pg.base.after(c) : pg.el.prepend(c));
   pg.detail = c; pg.detailScale = (pg.gen || 0) === gen ? scale : 0; pg.detailRect = r;
 }
+/* ============================== magnifier ============================== */
+// A round lens that follows the mouse (Q or the lens button). It only looks: clicks go through to the page.
+// Underneath, a quick enlarged copy of the page; on top, a sharp drawing of the area around the mouse,
+// redrawn from the PDF as the mouse moves on; and the markups, drawn crisp at any power.
+const LOUPE = { on: false, power: 3, D: 240, pg: null, x: 0, y: 0, cx: 0, cy: 0, k: 0, tile: null, busy: false, base: null, dirty: true, raf: 0 };
+const loupeEl = document.createElement('div');
+loupeEl.id = 'loupe';
+loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span>';
+document.body.appendChild(loupeEl);
+function setLoupe(on) {
+  LOUPE.on = !!on && !!S.pdf;
+  document.body.classList.toggle('loupe-on', LOUPE.on);
+  $('#b-loupe')?.classList.toggle('on', LOUPE.on);
+  if (!LOUPE.on) { loupeEl.style.display = 'none'; LOUPE.pg = null; LOUPE.tile = null; }
+  else { status('Magnifier: move over the page. Mouse wheel = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
+}
+function loupeAt(e) {
+  LOUPE.x = e.clientX; LOUPE.y = e.clientY;
+  if (LOUPE.on && !LOUPE.raf) LOUPE.raf = requestAnimationFrame(() => { LOUPE.raf = 0; drawLoupe(); });
+}
+function drawLoupe() {
+  if (!LOUPE.on) return;
+  const el = document.elementsFromPoint(LOUPE.x, LOUPE.y).find((n) => n.classList?.contains('page'));
+  const pg = el && S.pages.find((p) => p.el === el);
+  if (!pg || !pg.base) { loupeEl.style.display = 'none'; return; }
+  const r = el.getBoundingClientRect(), k = (r.width / pg.w) * LOUPE.power, D = LOUPE.D, st = loupeEl.querySelector('.stage');
+  if (pg !== LOUPE.pg || Math.abs(k - LOUPE.k) > 1e-6) { LOUPE.tile = null; st.querySelector('.tile').style.display = 'none'; }
+  if (pg !== LOUPE.pg || LOUPE.base !== pg.base) {            // the quick layer: the page as it is on screen, enlarged
+    const low = st.querySelector('.low');
+    low.width = pg.base.width; low.height = pg.base.height;
+    low.getContext('2d').drawImage(pg.base, 0, 0);
+    LOUPE.base = pg.base;
+  }
+  if (pg !== LOUPE.pg || LOUPE.dirty) {                        // the markups, as vectors
+    for (const c of ['hl', 'ann']) {
+      const sv = st.querySelector('svg.' + c);
+      sv.setAttribute('viewBox', pg[c].getAttribute('viewBox')); sv.innerHTML = pg[c].innerHTML;
+    }
+    LOUPE.dirty = false;
+  }
+  LOUPE.pg = pg; LOUPE.k = k;
+  LOUPE.cx = ((LOUPE.x - r.left) / r.width) * pg.w; LOUPE.cy = ((LOUPE.y - r.top) / r.height) * pg.h;   // page units under the mouse
+  Object.assign(st.style, { width: pg.w * k + 'px', height: pg.h * k + 'px', transform: `translate(${D / 2 - LOUPE.cx * k}px, ${D / 2 - LOUPE.cy * k}px)` });
+  Object.assign(loupeEl.style, { display: 'block', left: LOUPE.x - D / 2 + 'px', top: LOUPE.y - D / 2 + 'px' });
+  loupeEl.lastChild.textContent = LOUPE.power + '×';
+  const t = LOUPE.tile, m = D / 2 / k;                         // a fresh sharp area once the mouse nears the edge of the last one
+  if (!t || LOUPE.cx - m < t.x || LOUPE.cx + m > t.x + t.w || LOUPE.cy - m < t.y || LOUPE.cy + m > t.y + t.h) loupeTile();
+}
+async function loupeTile() {
+  if (LOUPE.busy) { LOUPE.again = true; return; }
+  const pg = LOUPE.pg, k = LOUPE.k;
+  if (!pg) return;
+  LOUPE.busy = true; LOUPE.again = false;
+  try {
+    const dpr = window.devicePixelRatio || 1, half = (LOUPE.D * 1.5) / k;      // three lens-widths across
+    const x = clamp(LOUPE.cx - half, 0, pg.w), y = clamp(LOUPE.cy - half, 0, pg.h);
+    const w = Math.min(pg.w, LOUPE.cx + half) - x, h = Math.min(pg.h, LOUPE.cy + half) - y, sc = k * dpr;
+    if (w <= 0 || h <= 0) return;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(w * sc)); c.height = Math.max(1, Math.ceil(h * sc));
+    await pg.proxy.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: pg.proxy.getViewport({ scale: sc }),
+                            transform: [1, 0, 0, 1, -x * sc, -y * sc], annotationMode: AM() }).promise;
+    if (!LOUPE.on || LOUPE.pg !== pg || LOUPE.k !== k) return;  // moved to another page or power meanwhile
+    c.className = 'tile';
+    Object.assign(c.style, { left: x * k + 'px', top: y * k + 'px', width: c.width / dpr + 'px', height: c.height / dpr + 'px' });
+    loupeEl.querySelector('.tile').replaceWith(c);
+    LOUPE.tile = { x, y, w, h };
+  } catch (err) { /* page closed while drawing */ }
+  finally { LOUPE.busy = false; if (LOUPE.again && LOUPE.on) drawLoupe(); }
+}
+window.addEventListener('pointermove', loupeAt, { passive: true });
+viewer.addEventListener('pointerleave', () => { if (LOUPE.on) loupeEl.style.display = 'none'; });
+viewer.addEventListener('scroll', () => { if (LOUPE.on) drawLoupe(); }, { passive: true });
+viewer.addEventListener('wheel', (e) => {                      // the wheel sets the power while the lens shows
+  if (!LOUPE.on || e.ctrlKey || loupeEl.style.display === 'none') return;
+  e.preventDefault();
+  LOUPE.power = clamp(LOUPE.power + (e.deltaY < 0 ? 0.5 : -0.5), 2, 6);
+  drawLoupe();
+}, { passive: false });
 function evictFarPages() {
   const v = viewer.getBoundingClientRect();
   for (const pg of S.pages) {
@@ -1340,6 +1419,7 @@ function renderAnnots(pi) {
   if (ed?.cover && ed.page === pi && !S.items.includes(ed)) ann = itemSvg(ed, S.zoom) + ann;   // a new edit: cover the original while typing
   pg.hl.innerHTML = hl;
   pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '');
+  if (LOUPE.on && LOUPE.pg === pg) { LOUPE.dirty = true; drawLoupe(); }
 }
 function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); notesChanged(); if (FORM.on) renderFormPanel(); }
 
@@ -4547,6 +4627,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (typing || e.altKey) return;
+  if (e.key === 'Escape' && LOUPE.on && !S.drag) { setLoupe(false); return; }
+  if (k === 'q' && S.pdf) { e.preventDefault(); setLoupe(!LOUPE.on); return; }
   if (e.key === 'Escape') {
     if (S.drag && S.drag.type === 'draw') { S.items.pop(); S.drag = null; renderAllAnnots(); return; }
     if (S.tool !== 'select') setTool('select'); else { S.selected.clear(); renderAllAnnots(); }
@@ -8785,6 +8867,7 @@ function buildToolbar() {
   $('#b-zin').onclick = () => zoomStep(1); $('#b-zout').onclick = () => zoomStep(-1);
   buildZoomMenu();
   $('#b-fitw').onclick = () => fitWidth(); $('#b-fitp').onclick = fitPage;
+  $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
   $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
 }
 

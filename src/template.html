@@ -357,6 +357,17 @@ body.thumbs-on.side-notes #find, body.thumbs-on.side-bm #find { right: 312px; }
 body.thumbs-on.side-notes #pagenav, body.thumbs-on.side-bm #pagenav { right: 312px; }
 #pagenav button { background: transparent; color: var(--bar-fg); border: 0; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
 #pagenav button:hover { background: #3a404a; }
+#pagenav #b-loupe.on { background: var(--accent); color: #fff; }
+#loupe { position: fixed; z-index: 45; display: none; width: 240px; height: 240px; border-radius: 50%; overflow: hidden; pointer-events: none; background: #fff;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #1e88e5, 0 10px 28px #0007; }
+#loupe .clip { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; isolation: isolate; background: #fff;
+  -webkit-mask-image: radial-gradient(circle closest-side, #000 99%, transparent 100%); mask-image: radial-gradient(circle closest-side, #000 99%, transparent 100%); }
+#loupe .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#loupe canvas.low { position: absolute; inset: 0; width: 100%; height: 100%; }
+#loupe canvas.tile { position: absolute; }
+#loupe svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#loupe svg.hl { mix-blend-mode: multiply; }
+#loupe .pow { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: #1e88e5d9; color: #fff; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; }
 #nav-rl, #nav-rr { font-size: 17px !important; }
 #pagenav button:disabled { opacity: .35; cursor: default; background: transparent; }
 #pagenav #nav-thumbs.on { background: var(--accent); color: #fff; }
@@ -840,6 +851,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <button id="b-zin" title="Zoom in (Ctrl++)">+</button>
   <button id="b-fitw" title="Fit width (Ctrl+1)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><polyline points="9,9.5 6.5,12 9,14.5"/><polyline points="15,9.5 17.5,12 15,14.5"/><line x1="7" y1="12" x2="17" y2="12"/></svg></button>
   <button id="b-fitp" title="Fit page (Ctrl+2)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M3 7V3h4M21 7V3h-4M3 17v4h4M21 17v4h-4"/></svg></button>
+  <button id="b-loupe" title="Magnifier (Q): a lens that follows the mouse. Mouse wheel = stronger or weaker; Q or Esc turns it off"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><line x1="15.2" y1="15.2" x2="21" y2="21"/><line x1="10" y1="7" x2="10" y2="13"/><line x1="7" y1="10" x2="13" y2="10"/></svg></button>
   <span class="div"></span>
   <button id="nav-rl" title="Turn this page left (annotations turn with it). The Pages button turns several at once">↺</button>
   <button id="nav-rr" title="Turn this page right (annotations turn with it). The Pages button turns several at once">↻</button>
@@ -1084,6 +1096,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>L / A</td><td>Line / arrow (Shift = snap to 45°)</td></tr>
     <tr><td>B</td><td>Speech bubble: drag (or click) and type. Drag the round handle to point the tail</td></tr>
     <tr><td>P</td><td>Pen: draw freehand</td></tr>
+    <tr><td>Q</td><td>Magnifier: a lens that follows the mouse (also the lens button at the bottom right). Mouse wheel = stronger or weaker (2× to 6×); Q or Esc turns it off. Clicks still reach the page</td></tr>
     <tr><td>Y / N</td><td>Check mark / cross: click to place, drag to size. Size − / + in Style sets the size of new ones (and the selected ones)</td></tr>
     <tr><td>K</td><td>Revision cloud: drag a cloud outline around a change</td></tr>
     <tr><td>M</td><td>Numbered marker: 1, 2, 3… (double-click one to change its number)</td></tr>
